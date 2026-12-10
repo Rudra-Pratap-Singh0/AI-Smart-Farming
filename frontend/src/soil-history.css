@@ -1,0 +1,23 @@
+.soil-history { max-width: 1180px; margin: auto; padding: 76px 28px 0; }
+.soil-history-grid { display: grid; grid-template-columns: .75fr 1.25fr; gap: 18px; margin-top: 28px; }
+.soil-test-form, .soil-history-view { padding: 24px; }
+.soil-test-form form { display: grid; gap: 10px; }
+.soil-test-form label { display: grid; gap: 5px; color: #486655; font-size: .76rem; font-weight: 700; }
+.soil-test-form input, .soil-test-form select { width: 100%; min-width: 0; padding: 9px; border: 1px solid #d5e4d7; border-radius: 8px; color: #254b35; font: inherit; }
+.soil-input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.soil-success { color: #287445; font-size: .78rem; }
+.soil-trend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.soil-trend-card { padding: 12px; border: 1px solid #e6eee6; border-radius: 12px; background: #fbfdfb; }
+.soil-trend-card > div { display: grid; gap: 4px; color: #365c44; font-size: .76rem; }
+.soil-trend-card small { color: #778e7e; font-size: .66rem; }
+.soil-trend-card svg { display: block; width: 100%; height: 76px; margin-top: 6px; overflow: visible; }
+.soil-trend-card svg line { stroke: #e0eae0; stroke-width: 1; }
+.soil-trend-card svg path { fill: none; stroke: #36915a; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.soil-trend-card svg circle { fill: #36915a; stroke: white; stroke-width: 2; }
+.soil-test-list { margin-top: 16px; border-top: 1px solid #e8f0e8; }
+.soil-test-list > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #edf2ed; color: #486655; font-size: .72rem; }
+.soil-test-list > div > span:first-child { display: grid; flex: 0 0 120px; gap: 3px; }
+.soil-test-list small { color: #778e7e; font-size: .66rem; }
+.soil-history-note { display: block; max-width: 800px; margin-top: 12px; color: #778e7e; font-size: .7rem; line-height: 1.5; }
+.soil-history-error { max-width: 1180px; margin: 12px auto; padding: 0 28px; color: #a33d32; font-size: .88rem; }
+@media (max-width: 760px) { .soil-history { padding: 55px 20px 0; }.soil-history-grid, .soil-trend-grid { grid-template-columns: 1fr; }.soil-test-list > div { display: grid; }.soil-history-error { padding: 0 20px; } }

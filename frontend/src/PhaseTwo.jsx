@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 const emptyCredentials = { name: "", email: "", password: "", location: "Lucknow, Uttar Pradesh" };
 
-export default function PhaseTwo({ apiUrl }) {
+export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
   const [mode, setMode] = useState("login");
   const [credentials, setCredentials] = useState(emptyCredentials);
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("farmer-profile") || "null"));
@@ -14,8 +14,17 @@ export default function PhaseTwo({ apiUrl }) {
   const [screening, setScreening] = useState(null);
 
   const loadWeather = async () => {
-    try { const response = await fetch(`${apiUrl}/api/weather`); setWeather(await response.json()); }
-    catch { setWeather({ live: false, current: { temperature_2m: "--", relative_humidity_2m: "--", precipitation: "--" } }); }
+    try {
+      const response = await fetch(`${apiUrl}/api/weather`);
+      const data = await response.json();
+      setWeather(data);
+      onWeatherUpdate?.(data);
+    }
+    catch {
+      const fallback = { live: false, current: { temperature_2m: "--", relative_humidity_2m: "--", precipitation: "--" } };
+      setWeather(fallback);
+      onWeatherUpdate?.(fallback);
+    }
   };
   useEffect(() => { loadWeather(); }, []);
 
@@ -26,10 +35,11 @@ export default function PhaseTwo({ apiUrl }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setUser(data.user); setToken(data.token); localStorage.setItem("farmer-profile", JSON.stringify(data.user)); localStorage.setItem("farmer-token", data.token);
+      window.dispatchEvent(new Event("farmer-auth-changed"));
       setMessage(`Welcome, ${data.user.name}. Your farmer profile is active.`);
     } catch (error) { setMessage(error.message || "Could not complete authentication."); }
   };
-  const logout = () => { setUser(null); setToken(""); localStorage.removeItem("farmer-profile"); localStorage.removeItem("farmer-token"); setMessage("Signed out from this device."); };
+  const logout = () => { setUser(null); setToken(""); localStorage.removeItem("farmer-profile"); localStorage.removeItem("farmer-token"); window.dispatchEvent(new Event("farmer-auth-changed")); setMessage("Signed out from this device."); };
   const uploadLeaf = async (event) => {
     event.preventDefault();
     if (!image || !token) return setScreening({ error: "Sign in and choose a leaf image first." });

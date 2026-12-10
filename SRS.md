@@ -1,0 +1,258 @@
+# Software Requirements Specification
+
+## AI Smart Farming Web Application
+
+**Version:** 1.0
+**Date:** 10 December 2026
+**Status:** Prototype baseline
+**Source:** Current project README and application/API implementation
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+This SRS describes the functional and quality requirements for the AI Smart Farming web application. It is intended for the project owner, developers, reviewers, and testers. It records the capabilities present in the prototype and distinguishes them from capabilities that still require a production service or field validation.
+
+### 1.2 Scope
+
+The application provides farmers with a browser-based dashboard for crop and irrigation decision support. A farmer can enter soil and weather readings, receive deterministic demo recommendations, review weather and crop-planning information, and manage account-linked farm records such as fields, inventory, expenses, alerts, and tasks.
+
+The application is a decision-support prototype. It does not control irrigation equipment, provide a trained machine-learning prediction, diagnose crop disease from uploaded images, or guarantee agricultural outcomes.
+
+### 1.3 Definitions
+
+- **Field readings:** Nitrogen, phosphorus, potassium, temperature, humidity, pH, rainfall, and soil moisture values supplied to the analysis tools.
+- **Farm task:** A user-owned activity with a title, type, optional due date, and completion state.
+- **Demo recommendation:** A result produced by deterministic rules in the backend, rather than a trained model.
+- **Local store:** A JSON file used by the backend for prototype persistence.
+
+### 1.4 References
+
+- Project `README.md`
+- Backend routes in `backend/server.js`
+- Frontend modules in `frontend/src/`
+- Example backend configuration in `backend/.env.example`
+
+## 2. Overall Description
+
+### 2.1 Product perspective
+
+The product is a single-page React application served by Vite and backed by a Node.js/Express REST API. The frontend and API communicate over HTTP using JSON, except for leaf image uploads, which use multipart form data. Account-linked records are stored in a local JSON file by the backend. Current weather is requested from Open-Meteo; the API returns a demo fallback when the provider cannot be reached.
+
+### 2.2 User classes
+
+| User class | Description | Access |
+|---|---|---|
+| Visitor | A person using public decision-support and learning tools without an account | Dashboard, field analysis, weather, knowledge hub, copilot, simulator, rotation planning |
+| Registered farmer | A farmer with an account and valid session token | Visitor tools plus saved fields, inventory, expenses, alerts, image intake, and farm tasks |
+| Administrator | No separate administrative role or administrative interface is defined in this prototype | Not specified |
+
+### 2.3 Operating environment
+
+- Modern desktop or mobile browser with JavaScript enabled.
+- Frontend development server: `http://localhost:5173`.
+- Backend development server: `http://localhost:5000` by default.
+- Node.js runtime for the backend and Vite development/build tooling for the frontend.
+- Network access is required for live Open-Meteo weather data; a fallback response is provided when unavailable.
+
+### 2.4 Constraints
+
+- The recommendation and risk calculations are deterministic prototype logic.
+- Persistence uses a local JSON file and is not suitable for concurrent multi-user production deployment.
+- JWT authentication is used for protected API routes. A deployment must configure `JWT_SECRET`.
+- The public dashboard contains sample farm and crop-calendar records.
+- Prices and several planning outputs are indicative/demo values, not verified market data or agronomic prescriptions.
+
+### 2.5 Assumptions and dependencies
+
+- Users can provide reasonably accurate soil readings and understand the units shown by the interface.
+- Open-Meteo is reachable for live weather; otherwise the application may show fallback values.
+- The current weather endpoint defaults to Lucknow coordinates unless latitude and longitude are supplied.
+- The farmer is responsible for checking recommendations against local conditions, soil tests, product labels, and qualified agricultural advice.
+
+## 3. System Features and Functional Requirements
+
+Requirements below describe the current prototype baseline. “Implemented” means the capability is represented in the current source; it does not imply production validation.
+
+### 3.1 Field analysis and crop recommendation
+
+- **FR-01 — Field input:** The system shall let a visitor enter nitrogen, phosphorus, potassium, temperature, humidity, soil pH, rainfall, and soil moisture values using the dashboard controls. **Status: Implemented.**
+- **FR-02 — Crop recommendation:** On request, the system shall return a recommended crop, an indicative match score, soil status, and advice based on the submitted values. **Status: Implemented using deterministic demo rules.**
+- **FR-03 — Recommendation transparency:** The interface shall identify the output as a recommendation and display the soil status and guidance returned by the API. **Status: Implemented.**
+- **FR-04 — Weather-prefill:** When weather data is returned, the system shall update the temperature, humidity, and rainfall analysis inputs from that response, within the input control ranges. The farmer shall remain able to adjust the readings manually. **Status: Implemented in the current working tree.**
+- **FR-05 — Field intelligence:** The system shall provide indicative soil-health, fertilizer, yield/economics, and disease-risk outputs based on submitted readings. **Status: Implemented using demo calculations.**
+- **FR-06 — Irrigation guidance:** The system shall return an indicative water requirement in litres per acre, an urgency label, and a short irrigation message. **Status: Implemented using demo calculations.**
+
+### 3.2 Dashboard and planning
+
+- **FR-07 — Farm dashboard:** The system shall display a farm summary, sample fields, alerts, and a crop calendar. **Status: Implemented with sample dashboard data.**
+- **FR-08 — Dashboard task status:** A visitor shall be able to toggle the completion state of sample crop-calendar tasks. **Status: Implemented; these sample tasks are separate from authenticated farm tasks.**
+- **FR-09 — Crop plan:** The system shall generate an indicative seven-day action plan for a selected/recommended crop. **Status: Implemented using deterministic rules.**
+- **FR-10 — Scenario simulator:** A visitor shall be able to adjust scenario values and request estimated yield, profit, risk, and a recommendation. **Status: Implemented as a planning simulation.**
+- **FR-11 — Rotation planner:** A visitor shall be able to select a previous crop and objective and receive suggested next crops and a checklist. **Status: Implemented using deterministic rules.**
+- **FR-12 — Crop lifecycle:** A registered farmer shall be able to view saved fields and their crop stage progress. **Status: Implemented; lifecycle guidance is rule-based.**
+- **FR-13 — Seven-day forecast:** The system shall display daily weather outlook values returned by the weather service. **Status: Implemented.**
+
+### 3.3 Accounts and farmer data
+
+- **FR-14 — Registration:** A visitor shall be able to create a farmer account. The backend shall hash the password and return a signed session token on success. **Status: Implemented.**
+- **FR-15 — Login/logout:** A registered farmer shall be able to sign in and sign out. The frontend stores the session token in browser local storage. **Status: Implemented.**
+- **FR-16 — Protected data:** The backend shall require a valid bearer token for account-specific fields, inventory, expenses, notifications, and image-screening records. **Status: Implemented.**
+- **FR-17 — Field records:** A registered farmer shall be able to create and view fields with a name, area, crop, stage, optional sowing date, and optional coordinates/boundary, and update a saved field. **Status: Implemented.**
+- **FR-18 — Inventory:** A registered farmer shall be able to add inventory items, adjust quantities, and see low-stock status relative to a reorder threshold. **Status: Implemented.**
+- **FR-19 — Expenses:** A registered farmer shall be able to record categorized expenses and view recorded expense totals and recent entries. **Status: Implemented.**
+- **FR-20 — Farm performance and alerts:** A registered farmer shall be able to view an indicative performance/sustainability report, receive account-linked alerts, and mark unread alerts as read. **Status: Implemented using demo scoring and alert data.**
+
+### 3.4 Farm tasks
+
+- **FR-21 — Create task:** A registered farmer shall be able to create a task with a non-empty title, one of the supported types (Irrigation, Fertilizer, Spray, Sowing, or Harvest), and an optional valid calendar date. **Status: Implemented.**
+- **FR-22 — List tasks:** A registered farmer shall see only tasks belonging to that account. **Status: Implemented.**
+- **FR-23 — Complete task:** A registered farmer shall be able to mark an owned task complete or incomplete. **Status: Implemented.**
+- **FR-24 — Delete task:** A registered farmer shall be able to delete an owned task. **Status: Implemented.**
+- **FR-25 — Due-date overview:** The task view shall sort open tasks by due date and show overdue and next-seven-day counts. **Status: Implemented in the current working tree.**
+
+### 3.5 Weather, learning, copilot, and image intake
+
+- **FR-26 — Weather data:** The system shall request current weather and a seven-day forecast from Open-Meteo and return a fallback response if the provider is unavailable. **Status: Implemented.**
+- **FR-27 — Knowledge hub:** A visitor shall be able to search the available farming guides by query. **Status: Implemented with local guide content.**
+- **FR-28 — Farm copilot:** A visitor shall be able to submit a farming question and receive a rule-based response. Where available, the response shall use the current field inputs for irrigation, soil-nutrition, or crop-health context. **Status: Implemented; this is not a generative AI service.**
+- **FR-29 — Leaf image intake:** A registered farmer shall be able to submit JPG, PNG, or WEBP images up to 5 MB with a crop label. The system shall store intake metadata and return a pending-analysis status. **Status: Implemented; the image is not analyzed by a vision model.**
+
+### 3.6 Advanced features requested for the roadmap
+
+The following features have been requested for future development. They are **planned**, not implemented in the current prototype. Their detailed designs, data sources, and acceptance thresholds must be agreed before release.
+
+- **FR-30 — IoT sensor integration:** The system shall be able to ingest authorized field sensor readings for soil moisture, temperature, humidity, and pH, associate readings with a saved field and timestamp, display connection/data freshness status, and allow a farmer to apply the latest readings to field analysis. **Status: Generic sensor registration, key-based ingestion API, and dashboard are implemented; vendor/hardware adapters and physical-device validation remain planned.**
+- **FR-31 — Field maps:** The system shall display saved field boundaries and locations on a map and associate relevant records and sensor readings with each field. **Status: Coordinate-based field map and boundary capture are implemented; geographic basemap and interactive GPS boundary drawing remain planned.**
+- **FR-32 — Crop-aware irrigation planning:** The system shall estimate irrigation timing and water amount using crop, crop stage, soil/field characteristics, recent sensor readings, and forecast data, with the calculation assumptions shown to the farmer. **Status: Prototype planner implemented with stored crop/stage, field area, sensor readings from the last 24 hours, and field-location weather; coefficients and thresholds are illustrative and require agronomic validation.**
+- **FR-33 — Crop disease image analysis:** The system shall analyze an uploaded crop image and return likely disease/pest classes, confidence, and safe next steps. Low-confidence results shall ask for a clearer image or expert review. **Status: Planned; requires a labeled, representative dataset and model evaluation.**
+- **FR-34 — Explainable recommendations:** The system shall identify which field inputs most influenced each crop, irrigation, or risk recommendation and allow the farmer to inspect those factors. **Status: Implemented for the crop-recommendation demo rules; irrigation/risk explanations remain planned.**
+- **FR-35 — Yield prediction:** The system shall estimate crop yield for a field using historical outcomes, crop details, soil, and weather, and show uncertainty or a range rather than presenting an unqualified guarantee. **Status: Planned; requires multi-season verified data and validation.**
+- **FR-36 — Local-language voice assistant:** The system shall accept spoken farmer questions and provide spoken responses in supported local languages, with text equivalents and an option to correct speech recognition. **Status: Planned; requires speech services and language validation.**
+- **FR-37 — Offline operation:** The system shall allow selected field records and tasks to be read and entered without connectivity, then synchronize them when connectivity returns. It shall identify unsynced changes and handle conflicts without silently overwriting farmer data. **Status: Planned; requires a PWA and sync/conflict design.**
+- **FR-38 — Verified market prices:** The system shall show current crop prices from an identified, timestamped source for a farmer-selected market/region, and clearly mark stale or unavailable data. **Status: Planned; requires a reliable price feed.**
+- **FR-39 — Automated reminders:** The system shall notify a farmer about scheduled irrigation, sowing, input application, spray, and harvest tasks through configured channels. Farmers shall be able to manage reminder preferences. **Status: Due-today, due-tomorrow, and overdue task reminders are persisted in the in-app alert center when alerts load; task completion clears its reminder. Reminder preferences and push/SMS/email delivery remain planned.**
+- **FR-40 — Adaptive crop calendar:** The system shall create a field-specific calendar from crop, sowing date, and crop stage, and revise future tasks when relevant weather or field conditions change. It shall explain changes and allow the farmer to review them. **Status: Prototype next-seven-day stage schedule and rainfall review notes are implemented; automatic task mutation, regionally validated crop calendars, and field-condition-driven rescheduling remain planned.**
+- **FR-41 — Extreme-weather alerts:** The system shall detect configured local hazards such as heat, frost, strong wind, heavy rain, or extended dry periods and provide advance notice with crop/field-relevant precautions. **Status: Planned; requires location-specific thresholds and forecast alert data.**
+- **FR-42 — Soil-test history:** The system shall allow farmers to store or import soil laboratory reports, associate results with a field and date, and view nutrient/pH trends over time. **Status: Manual lab-result entry, field/date association, and NPK/pH trend display are implemented; report file import/extraction remains planned.**
+- **FR-43 — Profitability planner:** The system shall compare planned and actual crop costs, revenue, break-even price, and profit by field and season. Estimates shall distinguish entered facts from assumptions. **Status: Planned; depends on reliable cost, yield, and price records.**
+- **FR-44 — Community pest outbreak map:** The system shall aggregate farmer or authorized advisor reports into regional pest/outbreak signals while withholding individual farm identity and exact location unless explicitly shared. **Status: Planned; requires moderation, privacy controls, and report verification.**
+- **FR-45 — Input-use optimizer:** The system shall compare feasible seed, fertilizer, and water-use plans by cost and estimated agronomic/environmental impact, while showing input assumptions and requiring local validation before application. **Status: Planned; requires crop/soil-specific validated recommendations and price data.**
+- **FR-46 — Post-harvest planning:** The system shall help estimate harvest windows and record storage, spoilage-risk, and transport requirements for each crop/field. **Status: Planned; requires crop- and region-specific guidance.**
+- **FR-47 — Produce traceability:** The system shall create a QR-linked harvest lot record containing farmer-approved crop history, input records, and harvest details, with controls over which data is visible to a buyer. **Status: Planned; requires consent, access control, and record provenance.**
+- **FR-48 — Agronomist collaboration:** A farmer shall be able to share selected field data and reports with an invited advisor, receive notes/follow-up tasks, and revoke access. **Status: Planned; requires role, consent, and sharing-expiry rules.**
+- **FR-49 — Harvest feedback loop:** A farmer shall be able to record actual harvest quantity and quality and compare them with earlier yield and cost estimates. The system shall use this feedback to evaluate future recommendations only through a documented, validated model update process. **Status: Planned; requires verified outcome data and model governance.**
+
+## 4. External Interface Requirements
+
+### 4.1 User interface
+
+- The frontend shall present the dashboard and feature modules as a responsive single-page interface.
+- Forms shall label their inputs and show validation or service errors where implemented.
+- Decision outputs shall be presented as estimates or guidance, with demo/limitation messaging where appropriate.
+
+### 4.2 Software interfaces
+
+The backend exposes REST endpoints under `/api`. Principal route groups include:
+
+| Route group | Purpose | Access |
+|---|---|---|
+| `/api/health` | Service health | Public |
+| `/api/auth/*` | Registration, login, current account | Public for register/login; token required for current account |
+| `/api/weather` | Current weather and forecast | Public |
+| `/api/recommendation`, `/api/irrigation`, `/api/field-intelligence`, `/api/disease-risk`, `/api/crop-plan` | Field decision-support calculations | Public |
+| `/api/irrigation-plan` | Crop-aware, field-specific irrigation estimate using saved field and recent sensor/weather data | Token required |
+| `/api/dashboard`, `/api/tasks/*`, `/api/market-prices` | Sample dashboard and indicative data | Public |
+| `/api/fields/*`, `/api/farm-tasks/*` | Farmer fields (including validated boundary coordinates) and tasks | Token required |
+| `/api/fields/:fieldId/soil-tests` | Store and retrieve field-specific lab results | Token required |
+| `/api/fields/:fieldId/calendar` | Generate a field-stage crop calendar with weather review notes | Token required |
+| `/api/sensors` | Register/list/revoke farmer-owned sensors; submit device readings at `/api/sensors/:sensorId/readings` | Farmer token for management/history; per-device key for reading ingestion |
+| `/api/inventory/*`, `/api/economics/*` | Farmer inventory and expenses | Token required |
+| `/api/notifications/*`, `/api/farm-performance` | Farmer alerts and performance | Token required |
+| `/api/disease-screening` | Leaf-image intake metadata | Token required |
+| `/api/knowledge`, `/api/copilot`, `/api/simulate`, `/api/crop-rotation` | Guides and planning tools | Public |
+
+Requests and responses use JSON unless the request uploads a leaf image. Protected endpoints use the `Authorization: Bearer <token>` header.
+
+### 4.3 External services
+
+- **Open-Meteo Forecast API:** Supplies current and daily weather data. The application shall continue with fallback data if the provider request fails.
+- No other external service is required by the current prototype baseline.
+
+## 5. Data Requirements
+
+### 5.1 Data entities
+
+- **Farmer account:** Identifier, name, email, location/language/role where provided, and password hash.
+- **Field:** Owner identifier, name, area, crop, crop stage, optional sowing date, center coordinates and boundary coordinate points, and timestamps.
+- **Soil test:** Owner and field identifiers, sample date, NPK values, pH, optional organic matter/lab name, and creation time.
+- **Farm task:** Owner identifier, title, type, optional due date, completion status, and creation time.
+- **Inventory item:** Owner identifier, name/category, quantity/unit, reorder threshold, cost, and timestamps.
+- **Expense:** Owner identifier, title/category, amount, and creation time.
+- **Notification:** Owner identifier, level, title/detail, read status, and creation time.
+- **Image intake:** Owner identifier, original filename, MIME type, byte size, crop, pending status, and creation time. The prototype stores metadata, not a reusable analyzed image asset.
+
+### 5.2 Persistence
+
+Account-linked records are written to a local JSON file under `backend/data/`. This is prototype persistence only. Production deployment requires a managed database, migration strategy, backups, and concurrency-safe writes.
+
+## 6. Non-Functional Requirements
+
+- **NFR-01 — Usability:** A farmer shall be able to submit field readings and find the resulting crop and irrigation guidance from the main dashboard without navigating away.
+- **NFR-02 — Accessibility:** Interactive controls shall have usable labels and keyboard-operable native form behavior. Full WCAG conformance has not been established.
+- **NFR-03 — Security:** Passwords shall be hashed before storage. Protected API routes shall validate signed bearer tokens and restrict account data by owner identifier.
+- **NFR-04 — Data validation:** Task creation shall reject blank/overlong titles, unsupported types, and malformed calendar dates; task completion updates shall require a boolean value.
+- **NFR-05 — Upload constraints:** Image intake shall accept only JPG/JPEG, PNG, and WEBP MIME types and enforce a 5 MB upload limit.
+- **NFR-06 — Resilience:** Weather failure shall not prevent the rest of the dashboard from operating; fallback data shall be returned.
+- **NFR-07 — Maintainability:** Frontend and backend responsibilities shall remain separated, with the REST API serving as the boundary for future replacement of demo calculations.
+- **NFR-08 — Performance:** The interface should remain usable on common mobile and desktop browsers. A numeric response-time target has not yet been specified or measured.
+- **NFR-09 — Privacy:** Farmer-specific records shall only be returned or changed by the authenticated owner. Data retention, export, and deletion policies remain to be defined for production.
+
+## 7. Business Rules and Limitations
+
+- Crop recommendation, disease risk, soil scoring, fertilizer estimates, yield/economics, simulator outputs, rotation advice, crop plans, and farm copilot responses are prototype calculations or rule-based guidance.
+- Market prices are indicative sample values and shall not be presented as guaranteed current prices.
+- Leaf uploads are intake requests only; they do not provide a crop-disease diagnosis.
+- Weather values may be live or fallback/demo data. The interface should identify live status where available.
+- The dashboard’s sample farm fields and crop-calendar tasks are separate from account-owned field and task records.
+- Recommendations must not be treated as a substitute for local soil testing, agronomist advice, or official pesticide/fertilizer labels.
+
+## 8. Advanced Roadmap and Remaining Out of Scope
+
+Requirements FR-30 through FR-49 form the requested advanced-feature roadmap. FR-30, FR-31, FR-32, FR-34, FR-39, FR-40, and FR-42 have initial implementations as described in their status notes; other capabilities are planned and are not claims about the current prototype. Implementation should be phased according to data availability, regional validation, privacy, and external-service readiness.
+
+The following production capabilities remain outside the current approved feature detail and require separate requirements before implementation:
+
+- Automated irrigation hardware control (sensor reading and irrigation advice do not authorize equipment actuation).
+- Satellite imagery, vegetation indices, and remote-sensing analysis beyond the planned field-map capability.
+- Managed production database, data migration, backup, and account recovery workflows.
+- Formal security review, accessibility certification, performance targets, and production service-level objectives.
+
+## 9. Acceptance Criteria
+
+The prototype baseline is acceptable for demonstration when:
+
+1. A visitor can enter field values and receive crop, soil, irrigation, risk, and planning outputs without an application crash.
+2. Weather information loads from Open-Meteo or the fallback path, and available weather values populate the analysis inputs.
+3. A farmer can register/sign in and use protected field, inventory, expense, alert, image-intake, and task functions.
+4. Account-owned API responses do not expose another farmer’s records.
+5. Farm tasks can be created, listed, completed, and deleted, with overdue and upcoming tasks clearly distinguished.
+6. The UI communicates that demo recommendations, market data, and image-intake status are not validated professional diagnoses or guarantees.
+7. Crop recommendations include a visible explanation of the active selection rule, relevant input factors, and the demo score limitation.
+8. A farmer can save a field location or three-to-fifty boundary points and see the field on the coordinate map; fields without coordinates are identified as unmapped.
+9. A registered farmer can generate a field-specific irrigation estimate that identifies its data sources, uses a recent sensor reading when available, and shows the calculation assumptions and prototype limitation.
+10. A registered farmer can save dated NPK/pH results to an owned field and view chronological trends without seeing another farmer's results.
+11. Opening the alert center creates at most one reminder for each task/due-date state, shows due-today/tomorrow/overdue reminders, and completing the task marks its reminder read.
+12. A farmer can save a sowing date, generate a calendar for an owned field, and review dates, crop-stage actions, forecast source, and any weather-related note before acting.
+
+For the planned advanced roadmap, each feature shall have its own acceptance tests, data-source checks, privacy review where applicable, and regional validation before it is enabled for farmer decision-making.
+
+## 10. Open Questions for the Next SRS Revision
+
+- Which countries, crops, languages, and regional agronomic standards are in the intended first release?
+- Which sensor hardware/protocols, calibration process, sampling interval, and device provisioning approach should be supported first?
+- Should accounts manage multiple farms and multiple users per farm?
+- Which soil units, sensor integrations, and field-size units are authoritative?
+- What validation dataset and accuracy targets will govern a future trained model?
+- What are the required production database, hosting, privacy, retention, and backup policies?
+- Should task reminders be local-only or delivered through a server-side notification channel?

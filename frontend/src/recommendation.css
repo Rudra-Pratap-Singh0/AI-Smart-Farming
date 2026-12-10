@@ -1,0 +1,36 @@
+.recommendation-explanation {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #e8f0e8;
+  color: #536f5e;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+
+.recommendation-explanation summary {
+  color: #267344;
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.recommendation-explanation p {
+  margin: 12px 0 8px;
+  color: #355b43;
+  font-weight: 650;
+}
+
+.recommendation-explanation ul {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 12px;
+  padding-left: 18px;
+}
+
+.recommendation-explanation li b {
+  color: #355b43;
+}
+
+.recommendation-explanation small {
+  display: block;
+  color: #748a7b;
+}

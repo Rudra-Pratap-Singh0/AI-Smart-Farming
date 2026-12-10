@@ -1,0 +1,19 @@
+.field-map-card { margin: 24px 0 18px; padding: 24px; }
+.field-map-card .card-title small { display: block; margin-top: 4px; color: #778e7e; font-size: .72rem; }
+.field-map-wrap { margin-top: 16px; }
+.field-map { display: block; width: 100%; min-height: 260px; border-radius: 16px; }
+.field-map line { stroke: #dce9df; stroke-width: 1; }
+.field-map text { fill: #285d3b; font-size: 15px; font-weight: 700; paint-order: stroke; stroke: #f4f8f2; stroke-width: 4px; stroke-linejoin: round; }
+.field-map .map-coordinate { fill: #758b7c; font-size: 11px; font-weight: 500; stroke: none; }
+.field-map-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.field-map-legend span { display: inline-flex; align-items: center; gap: 6px; color: #587161; font-size: .72rem; }
+.field-map-legend i { width: 9px; height: 9px; border-radius: 50%; }
+.map-disclaimer, .unmapped-fields { display: block; margin-top: 10px; color: #7b8f80; font-size: .7rem; }
+.unmapped-fields { color: #9b6b1d; }
+.field-map-empty { padding: 30px 16px; border-radius: 12px; background: #f4f8f2; color: #718778; font-size: .84rem; line-height: 1.5; }
+.add-field textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid #d5e4d7; border-radius: 9px; color: #254b35; font: inherit; font-size: .82rem; }
+.add-field form > label { display: grid; gap: 4px; color: #486655; font-size: .8rem; font-weight: 700; }
+.add-field form > label small { color: #778e7e; font-size: .7rem; font-weight: 500; }
+.managed-field .field-sowing-date { display: grid; gap: 4px; margin-top: 7px; color: #708778; font-size: .66rem; }
+.managed-field .field-sowing-date input { max-width: 150px; padding: 5px; border: 1px solid #d5e4d7; border-radius: 6px; color: #426651; font: inherit; }
+@media (max-width: 760px) { .field-map-card { padding: 18px; }.field-map { min-height: 220px; } }

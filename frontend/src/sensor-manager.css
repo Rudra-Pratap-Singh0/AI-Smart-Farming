@@ -1,0 +1,29 @@
+.sensor-manager { max-width: 1180px; margin: auto; padding: 76px 28px 0; }
+.sensor-grid { display: grid; grid-template-columns: .8fr 1.2fr; gap: 18px; margin-top: 28px; }
+.sensor-register, .sensor-list { padding: 24px; }
+.sensor-register form { display: grid; gap: 10px; }
+.sensor-register label { color: #486655; font-size: .8rem; font-weight: 700; }
+.sensor-register input, .sensor-register select { padding: 10px; border: 1px solid #d5e4d7; border-radius: 9px; color: #254b35; font: inherit; }
+.device-key { display: grid; gap: 9px; margin-top: 16px; padding: 14px; border-radius: 12px; background: #f1f7f0; color: #416353; font-size: .78rem; }
+.device-key code { overflow-wrap: anywhere; padding: 9px; border-radius: 7px; background: white; color: #214b32; }
+.device-key small { color: #748a7b; line-height: 1.5; }
+.device-key details summary { color: #287445; cursor: pointer; font-weight: 700; }
+.device-key details code { display: block; margin-top: 8px; white-space: normal; line-height: 1.6; }
+.sensor-message { color: #287445; font-size: .82rem; line-height: 1.45; }
+.sensor-row { padding: 14px 0; border-top: 1px solid #edf2ed; }
+.sensor-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sensor-row-head > div { display: grid; gap: 4px; color: #355b43; }
+.sensor-row-head small, .sensor-reading > small { color: #778e7e; font-size: .72rem; }
+.sensor-row-head i { width: 9px; height: 9px; border-radius: 50%; background: #7a9381; }
+.sensor-row-head i.online { background: #4da966; box-shadow: 0 0 0 3px #e3f3e4; }
+.sensor-row-head i.stale { background: #d99a35; box-shadow: 0 0 0 3px #fff1d6; }
+.sensor-reading { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 8px; }
+.sensor-reading > span { display: grid; gap: 3px; color: #758b7c; font-size: .68rem; }
+.sensor-reading > span b { color: #285d3b; font-size: .82rem; }
+.sensor-reading > small { flex-basis: 100%; }
+.sensor-empty { color: #778e7e; font-size: .78rem; }
+.sensor-reading .apply-reading { padding: 8px 11px; font-size: .74rem; }
+.sensor-list .revoke-sensor { padding: 7px 10px; background: transparent; color: #a34d43; font-size: .72rem; }
+.sensor-list .revoke-sensor:hover { background: #fff0ee; }
+.sensor-error { max-width: 1180px; margin: 12px auto; padding: 0 28px; color: #a33d32; font-size: .88rem; }
+@media (max-width: 760px) { .sensor-manager { padding: 55px 20px 0; }.sensor-grid { grid-template-columns: 1fr; }.sensor-error { padding: 0 20px; } }

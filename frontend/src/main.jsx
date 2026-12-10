@@ -13,5 +13,12 @@ import "./simulator.css";
 import "./rotation.css";
 import "./lifecycle.css";
 import "./forecast.css";
+import "./task-manager.css";
+import "./recommendation.css";
+import "./sensor-manager.css";
+import "./field-map.css";
+import "./irrigation-planner.css";
+import "./soil-history.css";
+import "./crop-calendar.css";
 
 createRoot(document.getElementById("root")).render(<App />);

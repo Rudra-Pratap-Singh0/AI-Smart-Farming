@@ -7,7 +7,7 @@ const suggestions = [
   "What should I check before rain?"
 ];
 
-export default function Copilot({ apiUrl }) {
+export default function Copilot({ apiUrl, fieldValues }) {
   const [question, setQuestion] = useState("");
   const [reply, setReply] = useState(null);
   const [error, setError] = useState("");
@@ -24,7 +24,7 @@ export default function Copilot({ apiUrl }) {
       const response = await fetch(`${apiUrl}/api/copilot`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: prompt })
+        body: JSON.stringify({ question: prompt, field: fieldValues })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not get farm guidance.");
