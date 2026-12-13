@@ -116,7 +116,7 @@ Requirements below describe the current prototype baseline. “Implemented” me
 - **FR-26 — Weather data:** The system shall request current weather and a seven-day forecast from Open-Meteo and return a fallback response if the provider is unavailable. **Status: Implemented.**
 - **FR-27 — Knowledge hub:** A visitor shall be able to search the available farming guides by query. **Status: Implemented with local guide content.**
 - **FR-28 — Farm copilot:** A visitor shall be able to submit a farming question and receive a rule-based response. Where available, the response shall use the current field inputs for irrigation, soil-nutrition, or crop-health context. **Status: Implemented; this is not a generative AI service.**
-- **FR-29 — Leaf image intake:** A registered farmer shall be able to submit JPG, PNG, or WEBP images up to 5 MB with a crop label, optionally link a farmer-owned field, and add up to 500 characters of symptom notes. The browser shall preview the selected image and, where image-dimension APIs are supported, reject images smaller than 256 × 256 pixels before submission. The API shall validate the crop label, note length, and ownership of a linked field, then store request metadata with a pending-model-analysis status. The farmer shall be able to review the latest five metadata-only submission records and their status. The uploaded image bytes are held in memory for request handling and are not persisted. **Status: Implemented; no vision model diagnosis or treatment recommendation is generated.**
+- **FR-29 — Leaf image intake:** A registered farmer shall be able to submit JPG, PNG, or WEBP images up to 5 MB with a crop label, optionally link a farmer-owned field, and add up to 500 characters of symptom notes. The browser shall preview the selected image and, where image-dimension APIs are supported, reject images smaller than 256 × 256 pixels before submission. The API shall validate the crop label, note length, and ownership of a linked field, then store request metadata with a pending-model-analysis status. The farmer shall be able to review the latest five metadata-only submission records and delete their own records. The uploaded image bytes are held in memory for request handling and are not persisted. **Status: Implemented; no vision model diagnosis or treatment recommendation is generated.**
 
 ### 3.6 Advanced features requested for the roadmap
 
@@ -188,6 +188,7 @@ The backend exposes REST endpoints under `/api`. Principal route groups include:
 | `/api/notifications/*`, `/api/farm-performance` | Farmer alerts and performance | Token required |
 | `/api/reminder-preferences` | Read and update account-level task reminder categories and timing windows | Token required |
 | `/api/disease-screening` | Leaf-image intake metadata | Token required |
+| `DELETE /api/disease-screening/:uploadId` | Delete an owned leaf-image intake metadata record | Owner token required |
 | `/api/knowledge`, `/api/copilot`, `/api/simulate`, `/api/crop-rotation` | Guides and planning tools | Public |
 
 Requests and responses use JSON unless the request uploads a leaf image. Protected endpoints use the `Authorization: Bearer <token>` header.

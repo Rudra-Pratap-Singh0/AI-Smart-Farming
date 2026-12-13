@@ -213,6 +213,16 @@ app.get("/api/disease-screening", requireAuth, async (req, res) => {
   res.json(store.uploads.filter((item) => item.userId === req.user.id));
 });
 
+app.delete("/api/disease-screening/:uploadId", requireAuth, async (req, res) => {
+  let deleted = false;
+  await updateStore((data) => ({ ...data, uploads: (data.uploads || []).filter((item) => {
+    if (item.id === req.params.uploadId && item.userId === req.user.id) { deleted = true; return false; }
+    return true;
+  }) }));
+  if (!deleted) return res.status(404).json({ error: "Image screening record not found" });
+  res.json({ success: true, message: "Image screening metadata deleted" });
+});
+
 app.get("/api/inventory", requireAuth, async (req, res) => {
   const store = await readStore();
   const items = store.inventory.filter((item) => item.userId === req.user.id);
