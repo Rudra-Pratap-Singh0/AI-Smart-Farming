@@ -55,7 +55,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Deduplicated live-forecast weather watches in the in-app Alert Center, with forecast-date expiry and visible prototype-threshold limits
 - Farm Copilot voice input in Hindi or Indian English with transcript correction and optional spoken Hindi/English replies where supported by the browser
-- Offline app-shell support, per-farmer cached field/task snapshots, queued task creation, and queued field crop-stage/sowing-date edits with server-revision conflict review, manual/reconnect sync, and explicit keep-local/use-server choices
+- Offline app-shell support, per-farmer cached field/task snapshots, queued task creation/completion/deletion, and queued field crop-stage/sowing-date edits with server-revision conflict review, manual/reconnect sync, and explicit keep-local/use-server choices
 - Mandi price search by state, district, market, and commodity from the Government of India AGMARKNET dataset, with source attribution, arrival dates, and stale/unavailable states
 
 Before deploying, copy `backend/.env.example` to `backend/.env`, set a strong `JWT_SECRET`, and add a server-side `DATA_GOV_IN_API_KEY` from data.gov.in for live mandi prices. Without the API key, the price panel clearly reports that live data is unavailable. The local JSON store is useful for development; switch it to a managed database before a multi-user production deployment.

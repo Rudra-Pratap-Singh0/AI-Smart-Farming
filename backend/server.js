@@ -884,24 +884,32 @@ app.post("/api/farm-tasks", requireAuth, async (req, res) => {
   const clientMutationId = typeof req.body?.clientMutationId === "string" && /^[0-9a-f-]{36}$/i.test(req.body.clientMutationId) ? req.body.clientMutationId : null;
   const existing = clientMutationId ? (await readStore()).farmTasks?.find((item) => item.userId === req.user.id && item.clientMutationId === clientMutationId) : null;
   if (existing) return res.json(existing);
-  const task = { id: crypto.randomUUID(), userId: req.user.id, ...(clientMutationId ? { clientMutationId } : {}), title: cleanTitle, type, due, done: false, createdAt: new Date().toISOString() };
+  const task = { id: crypto.randomUUID(), userId: req.user.id, ...(clientMutationId ? { clientMutationId } : {}), title: cleanTitle, type, due, done: false, revision: 0, createdAt: new Date().toISOString() };
   await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])] })); res.status(201).json(task);
 });
 app.patch("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
   if (typeof req.body?.done !== "boolean") return res.status(400).json({ error: "Task done status must be true or false" });
-  let changed; await updateStore((data) => {
-    const farmTasks = (data.farmTasks || []).map((task) => { if (task.id !== req.params.taskId || task.userId !== req.user.id) return task; changed = { ...task, done: req.body.done }; return changed; });
-    const notifications = req.body.done ? (data.notifications || []).map((item) => item.userId === req.user.id && item.sourceTaskId === req.params.taskId ? { ...item, read: true } : item) : data.notifications || [];
+  let changed; let conflictTask; await updateStore((data) => {
+    const farmTasks = (data.farmTasks || []).map((task) => {
+      if (task.id !== req.params.taskId || task.userId !== req.user.id) return task;
+      if (req.body.baseRevision !== undefined && Number(req.body.baseRevision) !== Number(task.revision || 0)) { conflictTask = task; return task; }
+      changed = { ...task, done: req.body.done, revision: Number(task.revision || 0) + 1, updatedAt: new Date().toISOString() };
+      return changed;
+    });
+    const notifications = changed && req.body.done ? (data.notifications || []).map((item) => item.userId === req.user.id && item.sourceTaskId === req.params.taskId ? { ...item, read: true } : item) : data.notifications || [];
     return { ...data, farmTasks, notifications };
   });
+  if (conflictTask) return res.status(409).json({ error: "This task changed on the server. Review both versions before applying your update.", task: conflictTask });
   if (!changed) return res.status(404).json({ error: "Task not found" }); res.json(changed);
 });
 app.delete("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
-  let removed = false;
+  let removed = false; let conflictTask;
   await updateStore((data) => ({ ...data, farmTasks: (data.farmTasks || []).filter((task) => {
-    if (task.id === req.params.taskId && task.userId === req.user.id) { removed = true; return false; }
-    return true;
+    if (task.id !== req.params.taskId || task.userId !== req.user.id) return true;
+    if (req.body?.baseRevision !== undefined && Number(req.body.baseRevision) !== Number(task.revision || 0)) { conflictTask = task; return true; }
+    removed = true; return false;
   }) }));
+  if (conflictTask) return res.status(409).json({ error: "This task changed on the server. Review it before confirming deletion.", task: conflictTask });
   if (!removed) return res.status(404).json({ error: "Task not found" });
   res.status(204).end();
 });

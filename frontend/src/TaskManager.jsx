@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { readOffline, writeOffline } from "./offlineStorage";
 
 const emptyForm = { title: "", type: "Irrigation", due: "" };
+const withTaskMutations = (tasks, mutations) => {
+  const result = tasks.map((task) => {
+    const mutation = mutations.find((item) => item.taskId === task.id);
+    if (!mutation) return task;
+    return { ...task, ...(mutation.kind === "update" ? { done: mutation.done } : {}), syncState: mutation.kind === "delete" && mutation.syncState === "pending" ? "delete-pending" : mutation.syncState, syncError: mutation.syncError, remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId };
+  });
+  for (const mutation of mutations) if (!result.some((task) => task.id === mutation.taskId) && mutation.snapshot) result.push({ ...mutation.snapshot, ...(mutation.kind === "update" ? { done: mutation.done } : {}), syncState: "needs-review", syncError: mutation.syncError || "Task is no longer available on the server.", remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId });
+  return result;
+};
 
 function dayNumber(value) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -75,11 +84,39 @@ export default function TaskManager({ apiUrl }) {
     return { remaining, synced };
   }, [apiUrl, headers, token]);
 
+  const syncTaskMutations = useCallback(async (serverTasks) => {
+    const queue = readOffline(token, "taskMutations", []);
+    const remaining = [];
+    let current = [...serverTasks];
+    for (const mutation of queue) {
+      if (mutation.syncState === "needs-review") { remaining.push(mutation); continue; }
+      const task = current.find((item) => item.id === mutation.taskId);
+      if (!task) {
+        if (mutation.kind === "delete") continue;
+        remaining.push({ ...mutation, syncState: "needs-review", syncError: "This task is no longer available on the server." });
+        continue;
+      }
+      try {
+        const response = mutation.kind === "delete"
+          ? await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "DELETE", headers, body: JSON.stringify({ baseRevision: mutation.baseRevision }) })
+          : await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ done: mutation.done, baseRevision: mutation.baseRevision }) });
+        const data = response.status === 204 ? null : await response.json();
+        if (response.ok) current = mutation.kind === "delete" ? current.filter((item) => item.id !== task.id) : current.map((item) => item.id === task.id ? data : item);
+        else if (response.status === 409) remaining.push({ ...mutation, syncState: "needs-review", syncError: data.error || "This task changed on the server.", remoteTask: data.task });
+        else if (response.status === 404 && mutation.kind === "delete") current = current.filter((item) => item.id !== task.id);
+        else if (response.status >= 400 && response.status < 500 && response.status !== 401 && response.status !== 429) remaining.push({ ...mutation, syncState: "needs-review", syncError: data.error || "The server rejected this change." });
+        else remaining.push(mutation);
+      } catch { remaining.push(mutation); }
+    }
+    writeOffline(token, "taskMutations", remaining);
+    return { remaining, serverTasks: current };
+  }, [apiUrl, headers, token]);
+
   const load = useCallback(async () => {
     if (!token) { setTasks([]); return; }
     const cached = readOffline(token, "tasks", []);
     const pending = readOffline(token, "pendingTasks", []);
-    if (!navigator.onLine) { setOnline(false); setTasks([...pending, ...cached]); return; }
+    if (!navigator.onLine) { setOnline(false); setTasks([...pending, ...withTaskMutations(cached, readOffline(token, "taskMutations", []))]); return; }
     setLoading(true);
     setError("");
     try {
@@ -87,18 +124,20 @@ export default function TaskManager({ apiUrl }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load your farm tasks.");
       const sync = await syncPendingTasks();
+      const baseTasks = [...sync.synced, ...data].filter((task, index, rows) => rows.findIndex((item) => item.id === task.id) === index);
+      const mutationSync = await syncTaskMutations(baseTasks);
       setOnline(true);
-      const all = [...sync.synced, ...data, ...sync.remaining].filter((task, index, rows) => rows.findIndex((item) => item.id === task.id) === index);
+      const all = [...sync.remaining, ...withTaskMutations(mutationSync.serverTasks, mutationSync.remaining)].filter((task, index, rows) => rows.findIndex((item) => item.id === task.id) === index);
       setTasks(all);
-      writeOffline(token, "tasks", [...sync.synced, ...data].filter((task, index, rows) => rows.findIndex((item) => item.id === task.id) === index));
+      writeOffline(token, "tasks", mutationSync.serverTasks);
     } catch (requestError) {
       setOnline(requestError instanceof TypeError ? false : navigator.onLine);
-      setTasks([...readOffline(token, "pendingTasks", []), ...cached]);
+      setTasks([...readOffline(token, "pendingTasks", []), ...withTaskMutations(cached, readOffline(token, "taskMutations", []))]);
       setError(requestError.message || "Could not reach the farming service.");
     } finally {
       setLoading(false);
     }
-  }, [apiUrl, headers, syncPendingTasks, token]);
+  }, [apiUrl, headers, syncPendingTasks, syncTaskMutations, token]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -161,29 +200,73 @@ export default function TaskManager({ apiUrl }) {
     setTasks((current) => current.filter((item) => item.clientMutationId !== task.clientMutationId));
   };
 
+  const queueTaskMutation = (task, mutation, syncState = "pending", syncError = "", remoteTask = null) => {
+    const queue = readOffline(token, "taskMutations", []);
+    const existing = queue.find((item) => item.taskId === task.id);
+    const item = { mutationId: existing?.mutationId || crypto.randomUUID(), taskId: task.id, kind: mutation.kind, done: mutation.done, baseRevision: existing?.baseRevision ?? task.revision ?? 0, snapshot: existing?.snapshot || task, syncState, syncError, remoteTask };
+    writeOffline(token, "taskMutations", [...queue.filter((entry) => entry.taskId !== task.id), item]);
+    setTasks((current) => current.map((entry) => entry.id === task.id ? { ...entry, ...(item.kind === "update" ? { done: item.done } : {}), syncState: item.kind === "delete" && syncState === "pending" ? "delete-pending" : syncState, syncError, remoteTask, mutationKind: item.kind, taskMutationId: item.mutationId } : entry));
+  };
+
+  const resolveTaskMutation = (task, keepLocal) => {
+    const queue = readOffline(token, "taskMutations", []);
+    const mutation = queue.find((item) => item.mutationId === task.taskMutationId);
+    if (!mutation) return;
+    if (keepLocal && mutation.remoteTask) {
+      writeOffline(token, "taskMutations", queue.map((item) => item.mutationId === mutation.mutationId ? { ...item, baseRevision: mutation.remoteTask.revision ?? 0, syncState: "pending", syncError: "", remoteTask: null } : item));
+      setTasks((current) => current.map((item) => item.id === task.id ? { ...item, syncState: mutation.kind === "delete" ? "delete-pending" : "pending", syncError: "", remoteTask: null } : item));
+      if (navigator.onLine) load();
+      return;
+    }
+    writeOffline(token, "taskMutations", queue.filter((item) => item.mutationId !== mutation.mutationId));
+    if (mutation.remoteTask) {
+      setTasks((current) => current.map((item) => item.id === task.id ? mutation.remoteTask : item));
+      writeOffline(token, "tasks", readOffline(token, "tasks", []).map((item) => item.id === task.id ? mutation.remoteTask : item));
+    } else {
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      writeOffline(token, "tasks", readOffline(token, "tasks", []).filter((item) => item.id !== task.id));
+    }
+  };
+
+  const cancelQueuedTaskMutation = (task) => {
+    writeOffline(token, "taskMutations", readOffline(token, "taskMutations", []).filter((item) => item.mutationId !== task.taskMutationId));
+    const saved = readOffline(token, "tasks", []).find((item) => item.id === task.id) || task;
+    setTasks((current) => current.map((item) => item.id === task.id ? saved : item));
+  };
+
   const toggle = async (task) => {
     setError("");
+    const mutation = { kind: "update", done: !task.done };
+    if (!navigator.onLine || !online) { queueTaskMutation(task, mutation); setOnline(false); setError("Task update saved on this device. It will sync when you reconnect."); return; }
     try {
-      const response = await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ done: !task.done }) });
+      const response = await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ done: mutation.done, baseRevision: task.revision ?? 0 }) });
       const data = await response.json();
+      if (response.status === 409) { queueTaskMutation(task, mutation, "needs-review", data.error, data.task); setError("This task changed elsewhere. Review both versions before syncing."); return; }
       if (!response.ok) throw new Error(data.error || "Could not update this task.");
       setTasks((current) => current.map((item) => item.id === data.id ? data : item));
+      writeOffline(token, "tasks", readOffline(token, "tasks", []).map((item) => item.id === data.id ? data : item));
     } catch (requestError) {
-      setError(requestError.message || "Could not reach the farming service.");
+      if (requestError instanceof TypeError) { queueTaskMutation(task, mutation); setOnline(false); setError("Connection lost. Task update saved on this device and will sync later."); }
+      else setError(requestError.message || "Could not reach the farming service.");
     }
   };
 
   const remove = async (task) => {
     setError("");
+    const mutation = { kind: "delete" };
+    if (!navigator.onLine || !online) { queueTaskMutation(task, mutation); setOnline(false); setError("Task deletion saved on this device. It will sync when you reconnect."); return; }
     try {
-      const response = await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "DELETE", headers });
+      const response = await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "DELETE", headers, body: JSON.stringify({ baseRevision: task.revision ?? 0 }) });
+      if (response.status === 409) { const data = await response.json(); queueTaskMutation(task, mutation, "needs-review", data.error, data.task); setError("This task changed elsewhere. Review it before confirming deletion."); return; }
       if (!response.ok) {
         const data = await response.json();
         throw new Error(data.error || "Could not delete this task.");
       }
       setTasks((current) => current.filter((item) => item.id !== task.id));
+      writeOffline(token, "tasks", readOffline(token, "tasks", []).filter((item) => item.id !== task.id));
     } catch (requestError) {
-      setError(requestError.message || "Could not reach the farming service.");
+      if (requestError instanceof TypeError) { queueTaskMutation(task, mutation); setOnline(false); setError("Connection lost. Task deletion saved on this device and will sync later."); }
+      else setError(requestError.message || "Could not reach the farming service.");
     }
   };
 
@@ -201,10 +284,10 @@ export default function TaskManager({ apiUrl }) {
         <input id="farm-task-due" type="date" value={form.due} onChange={(event) => setForm({ ...form, due: event.target.value })} />
         <button type="submit" disabled={saving || !form.title.trim()}>{saving ? "Saving…" : online ? "Add task" : "Save offline"}</button>
       </form></article>
-      <article className="panel saved-tasks"><div className="card-title"><h3>Saved tasks</h3><span>{openTasks.length} open</span></div>
-        <p className="offline-status" role="status">{online ? "Online · changes sync with your farm" : "Offline · showing saved data; new tasks stay on this device"}</p>
+      <article className="panel saved-tasks"><div className="card-title"><h3>Saved tasks</h3><span>{openTasks.length} open</span><button type="button" className="outline-button" disabled={!navigator.onLine || loading} onClick={load}>{loading ? "Syncing…" : "Refresh & sync"}</button></div>
+        <p className="offline-status" role="status">{online ? "Online · changes sync with your farm" : "Offline · task changes stay on this device until synced"}</p>
         <div className="task-summary"><span><b>{overdueCount}</b> overdue</span><span><b>{upcomingCount}</b> due in 7 days</span></div>
-        {loading ? <p>Loading your tasks…</p> : tasks.length ? sortedTasks.map((task) => <div className="saved-task-row" key={task.id}><label className={task.done ? "done" : ""}><input type="checkbox" checked={task.done} disabled={!online || task.syncState} onChange={() => toggle(task)} /><span><b>{task.title}</b><small>{task.type} · {task.due || "Not scheduled"}</small><small className={!task.done && dayNumber(task.due) !== null && dayNumber(task.due) < today ? "task-overdue" : "task-due-label"}>{task.done ? "Completed" : dueLabel(task.due, today)}</small>{task.syncState && <small className="offline-status">{task.syncState === "needs-review" ? `Needs review: ${task.syncError}` : "Waiting to sync"}</small>}</span></label>{task.syncState === "needs-review" ? <span><button type="button" onClick={() => retryTask(task)} disabled={!online}>Retry</button><button type="button" className="delete-task" onClick={() => discardTask(task)}>Discard</button></span> : <button type="button" className="delete-task" disabled={!online || task.syncState} onClick={() => remove(task)} aria-label={`Delete task: ${task.title}`}>Delete</button>}</div>) : <div className="empty">Create your first task for this season.</div>}
+        {loading ? <p>Loading your tasks…</p> : tasks.length ? sortedTasks.map((task) => <div className="saved-task-row" key={task.id}><label className={task.done ? "done" : ""}><input type="checkbox" checked={task.done} disabled={Boolean(task.syncState)} onChange={() => toggle(task)} /><span><b>{task.title}</b><small>{task.type} · {task.due || "Not scheduled"}</small><small className={!task.done && dayNumber(task.due) !== null && dayNumber(task.due) < today ? "task-overdue" : "task-due-label"}>{task.done ? "Completed" : dueLabel(task.due, today)}</small>{task.syncState && <small className="offline-status">{task.syncState === "delete-pending" ? "Delete waiting to sync" : task.syncState === "needs-review" ? `Needs review: ${task.syncError}` : task.taskMutationId ? "Task change waiting to sync" : "Waiting to sync"}</small>}{task.taskMutationId && task.syncState === "needs-review" && <small className="offline-status">Server version: {task.remoteTask ? `${task.remoteTask.done ? "Completed" : "Open"} · ${task.remoteTask.title}` : "Task unavailable"}</small>}</span></label>{task.taskMutationId && task.syncState === "needs-review" ? <span><button type="button" onClick={() => resolveTaskMutation(task, false)}>Use server version</button>{task.remoteTask && <button type="button" onClick={() => resolveTaskMutation(task, true)}>{task.mutationKind === "delete" ? "Keep my delete" : "Keep my change"}</button>}</span> : task.syncState === "needs-review" ? <span><button type="button" onClick={() => retryTask(task)} disabled={!online}>Retry</button><button type="button" className="delete-task" onClick={() => discardTask(task)}>Discard</button></span> : task.syncState === "delete-pending" ? <button type="button" className="delete-task" onClick={() => cancelQueuedTaskMutation(task)}>Undo delete</button> : task.taskMutationId && task.syncState === "pending" ? <button type="button" className="outline-button" onClick={() => cancelQueuedTaskMutation(task)}>Cancel queued change</button> : task.clientMutationId && task.syncState ? <button type="button" className="delete-task" onClick={() => discardTask(task)}>Cancel queued task</button> : <button type="button" className="delete-task" disabled={Boolean(task.syncState)} onClick={() => remove(task)} aria-label={`Delete task: ${task.title}`}>Delete</button>}</div>) : <div className="empty">Create your first task for this season.</div>}
       </article>
     </div>
     {error && <p className="task-error" role="alert">{error}</p>}
