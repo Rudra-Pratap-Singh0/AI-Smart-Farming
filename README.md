@@ -52,8 +52,9 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Field-specific seven-day crop action calendar with forecast-rain review notes
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Offline app-shell support, per-farmer cached field/task snapshots, and queued task creation that syncs on reconnect; field edits remain online-only and rejected queued tasks are surfaced for review
+- Mandi price search by state, district, market, and commodity from the Government of India AGMARKNET dataset, with source attribution, arrival dates, and stale/unavailable states
 
-Before deploying, copy `backend/.env.example` to `backend/.env` and set a strong `JWT_SECRET`. The local JSON store is useful for development; switch it to a managed database before a multi-user production deployment.
+Before deploying, copy `backend/.env.example` to `backend/.env`, set a strong `JWT_SECRET`, and add a server-side `DATA_GOV_IN_API_KEY` from data.gov.in for live mandi prices. Without the API key, the price panel clearly reports that live data is unavailable. The local JSON store is useful for development; switch it to a managed database before a multi-user production deployment.
 
 The current recommendation engine is deterministic demo logic. Replace it with a trained prediction service when field data is available.
 

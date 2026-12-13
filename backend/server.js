@@ -1124,16 +1124,42 @@ app.post("/api/disease-risk", (req, res) => {
   ], levelRule: "Low < 35, Medium 35–64, High ≥ 65 after the score is clamped to 8–92.", labelRule: "The displayed disease label uses separate demo rules: humidity > 75% selects Fungal leaf spot; otherwise temperature > 33°C selects Heat stress; otherwise No dominant risk.", limitation: "A rule-based screening score, not a diagnosis or calibrated probability. Confirm with field scouting or an agronomist." } });
 });
 
-app.get("/api/market-prices", (_req, res) => {
-  res.json({
-    market: "Indicative local market rates",
-    updated: new Date().toISOString(),
-    prices: [
-      { crop: "Rice", price: 2350, unit: "₹ / quintal", trend: "+2.4%", direction: "up" },
-      { crop: "Maize", price: 2180, unit: "₹ / quintal", trend: "+0.8%", direction: "up" },
-      { crop: "Cotton", price: 6900, unit: "₹ / quintal", trend: "-1.1%", direction: "down" }
-    ]
-  });
+app.get("/api/market-prices", async (req, res) => {
+  const source = "data.gov.in · AGMARKNET (Ministry of Agriculture & Farmers Welfare)";
+  const apiKey = process.env.DATA_GOV_IN_API_KEY;
+  if (!apiKey) return res.status(503).json({ source, live: false, status: "unavailable", message: "Live mandi prices are not configured. Add a data.gov.in API key on the server." });
+
+  const filters = ["state", "district", "market", "commodity"];
+  const query = new URLSearchParams({ "api-key": apiKey, format: "json", limit: "100", offset: "0" });
+  query.set("sort[arrival_date]", "desc");
+  for (const field of filters) {
+    const value = typeof req.query[field] === "string" ? req.query[field].trim().slice(0, 80) : "";
+    if (value) query.set(`filters[${field}]`, value);
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(`https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070?${query}`, { signal: controller.signal, headers: { Accept: "application/json" } });
+    if (!response.ok) return res.status(502).json({ source, live: false, status: "unavailable", message: `The market price source returned HTTP ${response.status}.` });
+    const payload = await response.json();
+    const parseMarketDate = (value) => {
+      const text = String(value || "");
+      if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return Date.parse(`${text}T00:00:00Z`);
+      const match = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+      return match ? Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1])) : NaN;
+    };
+    const prices = (Array.isArray(payload.records) ? payload.records : []).map((row) => ({
+      state: row.state || "", district: row.district || "", market: row.market || "", commodity: row.commodity || "", variety: row.variety || "", arrivalDate: row.arrival_date || "",
+      minPrice: Number(row.min_price), maxPrice: Number(row.max_price), modalPrice: Number(row.modal_price), unit: "₹ / quintal"
+    })).filter((row) => row.commodity && [row.minPrice, row.maxPrice, row.modalPrice].every((price) => Number.isFinite(price) && price > 0));
+    prices.sort((a, b) => parseMarketDate(b.arrivalDate) - parseMarketDate(a.arrivalDate));
+    const latestDate = prices[0]?.arrivalDate || null;
+    const latestTimestamp = latestDate ? parseMarketDate(latestDate) : NaN;
+    const stale = Number.isFinite(latestTimestamp) ? Date.now() - latestTimestamp > 3 * 86400000 : Boolean(prices.length);
+    res.json({ source, license: "Government Open Data License - India", live: true, status: prices.length ? (stale ? "stale" : "current") : "unavailable", stale, latestDate, fetchedAt: new Date().toISOString(), filters: Object.fromEntries(filters.map((field) => [field, req.query[field] || ""])), prices, message: prices.length ? "Wholesale reference prices reported by participating markets; confirm the final sale price with your mandi." : "No matching price records are currently available from the source." });
+  } catch (error) {
+    res.status(502).json({ source, live: false, status: "unavailable", message: error.name === "AbortError" ? "The market price source did not respond in time." : "Could not reach the market price source." });
+  } finally { clearTimeout(timeout); }
 });
 
 app.post("/api/crop-plan", (req, res) => {
