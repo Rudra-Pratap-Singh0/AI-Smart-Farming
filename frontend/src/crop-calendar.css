@@ -14,3 +14,4 @@
 .calendar-limitation { display: block; margin-top: 16px; color: #778e7e; font-size: .7rem; line-height: 1.5; }
 .calendar-error { max-width: 1180px; margin: 12px auto; padding: 0 28px; color: #a33d32; font-size: .88rem; }
 @media (max-width: 760px) { .crop-calendar { padding: 55px 20px 0; }.calendar-actions { grid-template-columns: 1fr; }.calendar-context { display: grid; }.calendar-error { padding: 0 20px; } }
+.calendar-action.weather-shift { border-color: #eed7a0; background: #fffaf0; }.calendar-weather-change { display: block; margin-top: 10px; color: #8b641c; font-size: .68rem; font-weight: 750; }.calendar-accept { margin-top: 9px; padding: 7px 10px; font-size: .7rem; }.calendar-accept:disabled { opacity: .65; cursor: not-allowed; }.calendar-notice { max-width: 1180px; margin: 12px auto; padding: 0 28px; color: #347747; font-size: .82rem; }@media (max-width: 760px) { .calendar-notice { padding: 0 20px; } }

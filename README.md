@@ -49,7 +49,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Expandable explanations for crop selection, irrigation contributors, and disease-risk score thresholds
 - Field-linked soil-test history with NPK/pH trend charts
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
-- Field-specific seven-day crop action calendar with forecast-rain review notes
+- Field-specific crop-stage calendar with action-date rainfall review and farmer-approved dry-window task suggestions for spray checks
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Offline app-shell support, per-farmer cached field/task snapshots, and queued task creation that syncs on reconnect; field edits remain online-only and rejected queued tasks are surfaced for review
 - Mandi price search by state, district, market, and commodity from the Government of India AGMARKNET dataset, with source attribution, arrival dates, and stale/unavailable states
@@ -68,6 +68,6 @@ Soil tests are stored per field using `POST /api/fields/:fieldId/soil-tests`; `G
 
 The alert center creates in-app reminders when an enabled task is due tomorrow, today, or overdue. Farmers can change task categories and timing windows in the alert center. Push, SMS, email, and background delivery are not included yet.
 
-Set a field's sowing date in Farm & Field Management to generate its seven-day crop-stage calendar. Calendar actions and rainfall adjustments are prototype suggestions; they do not automatically modify saved tasks and need local agronomic validation.
+Set a field's sowing date in Farm & Field Management to generate its crop-stage calendar. If rain is forecast on a spray check, the calendar can propose a lower-rainfall day and let the farmer add that reviewed date to tasks. Suggestions do not change existing tasks automatically and need local agronomic validation.
 
 Weather watches are available for fields with GPS coordinates. Current prototype thresholds are illustrative and are not official severe-weather alerts; verify forecasts and precautions with local authorities.

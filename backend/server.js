@@ -576,7 +576,7 @@ app.get("/api/fields/:fieldId/calendar", requireAuth, async (req, res) => {
   const sowingUtc = Date.parse(`${field.sowingDate}T00:00:00Z`);
   const daysAfterSowing = Math.max(0, Math.floor((todayUtc - sowingUtc) / 86400000));
   const weather = await fetchWeatherForecast(field.latitude ?? 26.8467, field.longitude ?? 80.9462);
-  const rainfall = number(weather.daily?.precipitation_sum?.[0], number(weather.current?.precipitation, 0));
+  const forecastDays = (weather.daily?.time || []).map((date, index) => ({ date, rainfallMm: number(weather.daily?.precipitation_sum?.[index], 0) }));
   const stageActions = {
     Planning: [{ offset: 0, type: "Sowing", title: "Review seed, field preparation, and sowing readiness" }, { offset: 4, type: "Sowing", title: "Confirm sowing date and record seed details" }],
     Sowing: [{ offset: 0, type: "Sowing", title: "Check planting depth and record the sown area" }, { offset: 4, type: "Irrigation", title: "Check emergence and root-zone moisture" }],
@@ -586,16 +586,23 @@ app.get("/api/fields/:fieldId/calendar", requireAuth, async (req, res) => {
   };
   const actions = stageActions[field.stage] || stageActions.Vegetative;
   const calendar = actions.map((action) => {
-    const date = new Date(todayUtc + action.offset * 86400000).toISOString().slice(0, 10);
-    const weatherNote = rainfall >= 10 && ["Irrigation", "Spray"].includes(action.type)
-      ? "Rain is forecast; review soil moisture or choose a dry work window before acting."
-      : "Review the field before acting; this is a suggested check, not an automatic instruction.";
-    return { ...action, date, weatherNote };
+    const originalDate = new Date(todayUtc + action.offset * 86400000).toISOString().slice(0, 10);
+    const scheduledRain = forecastDays.find((day) => day.date === originalDate)?.rainfallMm ?? 0;
+    const weatherChange = action.type === "Spray" && scheduledRain >= 10
+      ? forecastDays.find((day) => day.date > originalDate && day.rainfallMm < 10)
+      : null;
+    const date = weatherChange?.date || originalDate;
+    const weatherNote = weatherChange
+      ? `Rain of about ${scheduledRain} mm is forecast for the original date. Review moving this spray check to ${date}, the next forecast day below 10 mm rain.`
+      : scheduledRain >= 10 && ["Irrigation", "Spray"].includes(action.type)
+        ? `About ${scheduledRain} mm rain is forecast for this date; review soil moisture or choose a dry work window before acting.`
+        : "Review the field before acting; this is a suggested check, not an automatic instruction.";
+    return { ...action, date, originalDate, forecastRainfallMm: scheduledRain, weatherChange: weatherChange ? { reason: "Rain is forecast on the original spray date; a lower-rainfall forecast window is available.", fromDate: originalDate, toDate: date, rainfallMm: scheduledRain } : null, weatherNote };
   });
   res.json({
     field: { id: field.id, name: field.name, crop: field.crop, stage: field.stage, sowingDate: field.sowingDate, area: field.area },
     daysAfterSowing,
-    forecast: { source: weather.source, live: weather.live, rainfallMm: rainfall },
+    forecast: { source: weather.source, live: weather.live, rainfallMm: forecastDays[0]?.rainfallMm ?? number(weather.current?.precipitation, 0), dailyRainfall: forecastDays },
     calendar,
     limitation: "Demo crop-stage schedule. Timing is not locally calibrated and should be reviewed against crop variety, local extension guidance, field observations, and weather. Calendar suggestions do not change saved tasks automatically."
   });
