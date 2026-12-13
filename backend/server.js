@@ -1041,6 +1041,7 @@ app.post("/api/copilot", (req, res) => {
   const question = String(req.body?.question || "").trim();
   if (!question) return res.status(400).json({ error: "Ask a farming question" });
   const text = question.toLowerCase();
+  const hindi = req.body?.language === "hi-IN";
   const field = req.body?.field || {};
   const moisture = number(field.moisture, NaN);
   const rainfall = number(field.rainfall, NaN);
@@ -1048,24 +1049,24 @@ app.post("/api/copilot", (req, res) => {
   const nutrients = [field.nitrogen, field.phosphorus, field.potassium].map((value) => number(value, NaN));
   const hasNutrients = nutrients.every(Number.isFinite);
   const nutrientAverage = hasNutrients ? nutrients.reduce((total, value) => total + value, 0) / nutrients.length : NaN;
-  let answer = "For the best advice, record your crop, field, soil moisture, and recent weather first. Start with a field analysis in the dashboard.";
-  let topic = "Farm planning";
-  if (/water|irrig|paani|सिंचाई/.test(text)) {
-    topic = "Irrigation";
-    answer = "Check root-zone moisture before watering. Irrigate early morning or after sunset and avoid wetting leaves in humid conditions.";
-    if (Number.isFinite(moisture)) answer += moisture < 35 ? ` Your current reading (${moisture}%) is low, so check the root zone and plan irrigation if the crop needs it.` : moisture > 65 ? ` Your current reading (${moisture}%) is high; hold off watering and monitor the field.` : ` Your current reading is ${moisture}%, so recheck the root zone before deciding.`;
-    if (Number.isFinite(rainfall) && rainfall >= 15) answer += ` The entered rainfall (${rainfall} mm) may also reduce near-term water need.`;
+  let answer = hindi ? "बेहतर सलाह के लिए फसल, खेत, मिट्टी की नमी और हाल का मौसम दर्ज करें। डैशबोर्ड में खेत का विश्लेषण शुरू करें।" : "For the best advice, record your crop, field, soil moisture, and recent weather first. Start with a field analysis in the dashboard.";
+  let topic = hindi ? "खेती की योजना" : "Farm planning";
+  if (/water|irrig|paani|पानी|सिंचाई/.test(text)) {
+    topic = hindi ? "सिंचाई" : "Irrigation";
+    answer = hindi ? "पानी देने से पहले जड़ क्षेत्र की नमी जाँचें। सुबह जल्दी या सूर्यास्त के बाद सिंचाई करें; अधिक नमी में पत्तों को भिगोने से बचें।" : "Check root-zone moisture before watering. Irrigate early morning or after sunset and avoid wetting leaves in humid conditions.";
+    if (Number.isFinite(moisture)) answer += hindi ? (moisture < 35 ? ` अभी की नमी ${moisture}% है, जो कम है। जड़ क्षेत्र जाँचें और फसल की ज़रूरत हो तभी सिंचाई करें।` : moisture > 65 ? ` अभी की नमी ${moisture}% है, जो अधिक है। पानी रोकें और खेत की निगरानी करें।` : ` अभी की नमी ${moisture}% है। फैसला करने से पहले जड़ क्षेत्र फिर जाँचें।`) : (moisture < 35 ? ` Your current reading (${moisture}%) is low, so check the root zone and plan irrigation if the crop needs it.` : moisture > 65 ? ` Your current reading (${moisture}%) is high; hold off watering and monitor the field.` : ` Your current reading is ${moisture}%, so recheck the root zone before deciding.`);
+    if (Number.isFinite(rainfall) && rainfall >= 15) answer += hindi ? ` दर्ज ${rainfall} mm बारिश से निकट अवधि में पानी की ज़रूरत कम हो सकती है।` : ` The entered rainfall (${rainfall} mm) may also reduce near-term water need.`;
   }
-  else if (/disease|pest|leaf|disease|कीट|रोग/.test(text)) { topic = "Crop health"; answer = "Inspect leaves from the lower canopy first. Upload a clear leaf photo in the screening module, then consult an agronomist before applying treatment."; }
-  else if (/fertili|npk|soil|fertilizer|खाद|मिट्टी/.test(text)) {
-    topic = "Soil nutrition";
-    answer = "Use a soil test to guide nutrient rates. Split fertilizer applications and use compost to support organic matter and water retention.";
-    if (hasNutrients) answer += ` The entered NPK readings are ${nutrients.join("/")} mg/kg (average ${nutrientAverage.toFixed(0)}); confirm them against a recent lab test before changing rates.`;
-    if (Number.isFinite(field.ph)) answer += ` The entered pH is ${number(field.ph, 0)}.`;
+  else if (/disease|pest|leaf|कीट|रोग|पत्ती/.test(text)) { topic = hindi ? "फसल का स्वास्थ्य" : "Crop health"; answer = hindi ? "पहले नीचे की पत्तियों की जाँच करें। साफ पत्ती की तस्वीर स्क्रीनिंग मॉड्यूल में डालें और उपचार से पहले कृषि विशेषज्ञ से सलाह लें।" : "Inspect leaves from the lower canopy first. Upload a clear leaf photo in the screening module, then consult an agronomist before applying treatment."; }
+  else if (/fertili|npk|soil|fertilizer|खाद|मिट्टी|उर्वरक/.test(text)) {
+    topic = hindi ? "मिट्टी के पोषक तत्व" : "Soil nutrition";
+    answer = hindi ? "पोषक तत्वों की मात्रा तय करने के लिए मिट्टी की जाँच देखें। खाद को हिस्सों में दें और मिट्टी में जैविक पदार्थ बनाए रखने के लिए कम्पोस्ट का उपयोग करें।" : "Use a soil test to guide nutrient rates. Split fertilizer applications and use compost to support organic matter and water retention.";
+    if (hasNutrients) answer += hindi ? ` दर्ज NPK मान ${nutrients.join("/")} mg/kg हैं (औसत ${nutrientAverage.toFixed(0)}); खाद की मात्रा बदलने से पहले नई लैब जाँच से पुष्टि करें।` : ` The entered NPK readings are ${nutrients.join("/")} mg/kg (average ${nutrientAverage.toFixed(0)}); confirm them against a recent lab test before changing rates.`;
+    if (Number.isFinite(field.ph)) answer += hindi ? ` दर्ज pH ${number(field.ph, 0)} है।` : ` The entered pH is ${number(field.ph, 0)}.`;
   }
-  else if (/weather|rain|forecast|mausam|बारिश/.test(text)) { topic = "Weather"; answer = "Review live weather before irrigation, spraying, or harvesting. Avoid spraying ahead of rain and plan field work in dry forecast windows."; }
-  else if (/market|price|mandi|profit|बाजार/.test(text)) { topic = "Farm economics"; answer = "Compare market rates with your cost and expected yield before selling. Keep seed, fertilizer, labour, and transport expenses updated in Farm Operations."; }
-  if (Number.isFinite(humidity) && /disease|pest|leaf|कीट|रोग/.test(text)) answer += ` The entered humidity is ${humidity}%; monitor closely when foliage stays damp.`;
+  else if (/weather|rain|forecast|mausam|मौसम|बारिश|वर्षा/.test(text)) { topic = hindi ? "मौसम" : "Weather"; answer = hindi ? "सिंचाई, छिड़काव या कटाई से पहले ताज़ा मौसम देखें। बारिश से पहले छिड़काव न करें और सूखे मौसम में खेत का काम रखें।" : "Review live weather before irrigation, spraying, or harvesting. Avoid spraying ahead of rain and plan field work in dry forecast windows."; }
+  else if (/market|price|mandi|profit|बाजार|मंडी|भाव|कीमत/.test(text)) { topic = hindi ? "खेती का बाज़ार" : "Farm economics"; answer = hindi ? "बेचने से पहले मंडी के भाव की तुलना अपनी लागत और अनुमानित उपज से करें। बीज, खाद, मज़दूरी और ढुलाई का खर्च दर्ज रखें।" : "Compare market rates with your cost and expected yield before selling. Keep seed, fertilizer, labour, and transport expenses updated in Farm Operations."; }
+  if (Number.isFinite(humidity) && /disease|pest|leaf|कीट|रोग|पत्ती/.test(text)) answer += hindi ? ` दर्ज नमी ${humidity}% है; पत्ते देर तक गीले रहें तो फसल की निगरानी करें।` : ` The entered humidity is ${humidity}%; monitor closely when foliage stays damp.`;
   res.json({ topic, answer, disclaimer: "This is rule-based farm guidance, not a substitute for a local agronomist or official treatment label." });
 });
 
