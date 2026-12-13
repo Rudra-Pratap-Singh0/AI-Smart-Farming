@@ -48,6 +48,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Field-specific irrigation estimates using crop stage, field area, recent sensor readings, and forecast weather
 - Expandable explanations for crop selection, irrigation contributors, and disease-risk score thresholds
 - Field-linked soil-test history with NPK/pH trend charts
+- Soil-test CSV template download, row preview/validation, and batch import with duplicate detection
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
 - Field-specific crop-stage calendar with action-date rainfall review and farmer-approved dry-window task suggestions for spray checks
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
@@ -64,7 +65,7 @@ Field boundary coordinates can be entered in the field form as one `latitude, lo
 
 Registered farmers can request a crop-aware irrigation estimate with `POST /api/irrigation-plan` and `{ "fieldId": "...", "manualMoisture": 45 }`. The endpoint uses a sensor moisture reading from the last 24 hours when available and retrieves weather for the saved field coordinates. Its crop/stage coefficients are prototype assumptions and need regional agronomic validation before practical deployment.
 
-Soil tests are stored per field using `POST /api/fields/:fieldId/soil-tests`; `GET` on the same route returns chronological results. Enter lab values with consistent units to make the trend comparison meaningful. The prototype does not yet parse uploaded lab-report files.
+Soil tests are stored per field using `POST /api/fields/:fieldId/soil-tests`; `GET` on the same route returns chronological results. The authenticated `POST /api/fields/:fieldId/soil-tests/import` accepts up to 100 validated CSV rows at a time. Use the in-app template and keep NPK units consistent (mg/kg); PDF/image extraction and automatic unit conversion are not included.
 
 The alert center creates in-app reminders when an enabled task is due tomorrow, today, or overdue. Farmers can change task categories and timing windows in the alert center. Push, SMS, email, and background delivery are not included yet.
 

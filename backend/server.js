@@ -543,26 +543,58 @@ app.get("/api/fields/:fieldId/soil-tests", requireAuth, async (req, res) => {
   res.json(results);
 });
 
-app.post("/api/fields/:fieldId/soil-tests", requireAuth, async (req, res) => {
-  const store = await readStore();
-  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
-  if (!field) return res.status(404).json({ error: "Field not found" });
-  const { nitrogen, phosphorus, potassium, ph, organicMatter, sampledOn } = req.body || {};
+function createSoilTestRecord(input, field, userId) {
+  const { nitrogen, phosphorus, potassium, ph, organicMatter, sampledOn } = input || {};
   const numeric = { nitrogen, phosphorus, potassium, ph };
-  if (Object.entries(numeric).some(([, value]) => value === undefined || value === null || value === "" || !Number.isFinite(Number(value)))) return res.status(400).json({ error: "Enter numeric N, P, K, and pH lab results" });
-  if ([nitrogen, phosphorus, potassium].some((value) => Number(value) < 0 || Number(value) > 10000) || Number(ph) < 0 || Number(ph) > 14) return res.status(400).json({ error: "NPK values must be 0–10000 mg/kg and pH must be 0–14" });
-  if (organicMatter !== undefined && organicMatter !== "" && (!Number.isFinite(Number(organicMatter)) || Number(organicMatter) < 0 || Number(organicMatter) > 100)) return res.status(400).json({ error: "Organic matter must be between 0 and 100%" });
-  const sampledAt = typeof sampledOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(sampledOn) ? Date.parse(`${sampledOn}T00:00:00Z`) : NaN;
-  if (!Number.isFinite(sampledAt) || new Date(sampledAt).toISOString().slice(0, 10) !== sampledOn || sampledAt > Date.now() + 24 * 60 * 60 * 1000) return res.status(400).json({ error: "Enter a valid sample date that is not in the future" });
-  const labName = typeof req.body?.labName === "string" ? req.body.labName.trim().slice(0, 120) : "";
-  const result = {
-    id: crypto.randomUUID(), userId: req.user.id, fieldId: field.id,
+  if (Object.entries(numeric).some(([, value]) => value === undefined || value === null || value === "" || !Number.isFinite(Number(value)))) throw new Error("Enter numeric N, P, K, and pH lab results");
+  if ([nitrogen, phosphorus, potassium].some((value) => Number(value) < 0 || Number(value) > 10000) || Number(ph) < 0 || Number(ph) > 14) throw new Error("NPK values must be 0–10000 mg/kg and pH must be 0–14");
+  if (organicMatter !== undefined && organicMatter !== "" && (!Number.isFinite(Number(organicMatter)) || Number(organicMatter) < 0 || Number(organicMatter) > 100)) throw new Error("Organic matter must be between 0 and 100%");
+  if (typeof sampledOn !== "string" || !validDateOnly(sampledOn)) throw new Error("Enter a valid sample date that is not in the future");
+  const labName = typeof input?.labName === "string" ? input.labName.trim().slice(0, 120) : "";
+  return {
+    id: crypto.randomUUID(), userId, fieldId: field.id,
     nitrogen: Number(nitrogen), phosphorus: Number(phosphorus), potassium: Number(potassium), ph: Number(ph),
     ...(organicMatter !== undefined && organicMatter !== "" ? { organicMatter: Number(organicMatter) } : {}),
     sampledOn, labName, createdAt: new Date().toISOString()
   };
+}
+
+function soilTestSignature(test) {
+  return JSON.stringify([test.sampledOn, (test.labName || "").trim().toLowerCase(), test.nitrogen, test.phosphorus, test.potassium, test.ph, test.organicMatter ?? null]);
+}
+
+app.post("/api/fields/:fieldId/soil-tests", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  let result;
+  try { result = createSoilTestRecord(req.body, field, req.user.id); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
   await updateStore((data) => ({ ...data, soilTests: [result, ...(data.soilTests || [])] }));
   res.status(201).json(result);
+});
+
+app.post("/api/fields/:fieldId/soil-tests/import", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const rows = req.body?.records;
+  if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) return res.status(400).json({ error: "Import between 1 and 100 CSV rows at a time" });
+  const prepared = [];
+  for (const [index, row] of rows.entries()) {
+    try { prepared.push(createSoilTestRecord(row, field, req.user.id)); }
+    catch (error) { return res.status(400).json({ error: `CSV row ${index + 2}: ${error.message}` }); }
+  }
+  const known = new Set((store.soilTests || []).filter((test) => test.userId === req.user.id && test.fieldId === field.id).map(soilTestSignature));
+  const created = [];
+  let duplicatesSkipped = 0;
+  for (const test of prepared) {
+    const signature = soilTestSignature(test);
+    if (known.has(signature)) { duplicatesSkipped += 1; continue; }
+    known.add(signature); created.push(test);
+  }
+  if (created.length) await updateStore((data) => ({ ...data, soilTests: [...created, ...(data.soilTests || [])] }));
+  res.status(201).json({ imported: created.length, duplicatesSkipped, tests: created });
 });
 
 app.get("/api/fields/:fieldId/calendar", requireAuth, async (req, res) => {
