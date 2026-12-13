@@ -565,26 +565,36 @@ app.get("/api/traceability/lots/:publicId", async (req, res) => {
 app.post("/api/fields", requireAuth, async (req, res) => {
   const { area, crop, stage = "Planning", sowingDate = "" } = req.body || {};
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const clientMutationId = req.body?.clientMutationId;
   if (!name || name.length > 100 || !Number.isFinite(Number(area)) || Number(area) <= 0) return res.status(400).json({ error: "Field name (up to 100 characters) and a positive area are required" });
+  if (clientMutationId !== undefined && (typeof clientMutationId !== "string" || !/^[0-9a-f-]{36}$/i.test(clientMutationId))) return res.status(400).json({ error: "Field creation mutation ID must be a UUID" });
   const parseCoordinate = (value, min, max) => value === undefined || value === null || value === "" ? null : Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max ? Number(value) : NaN;
   let latitude = parseCoordinate(req.body?.latitude, -90, 90);
   let longitude = parseCoordinate(req.body?.longitude, -180, 180);
   if (Number.isNaN(latitude) || Number.isNaN(longitude) || ((latitude === null) !== (longitude === null))) return res.status(400).json({ error: "Provide a valid latitude and longitude pair" });
   let boundaryPoints = [];
   if (req.body?.boundaryPoints !== undefined) {
-    if (!Array.isArray(req.body.boundaryPoints) || req.body.boundaryPoints.length < 3 || req.body.boundaryPoints.length > 50) return res.status(400).json({ error: "A field boundary must contain 3 to 50 coordinate points" });
+    if (!Array.isArray(req.body.boundaryPoints) || (req.body.boundaryPoints.length !== 0 && (req.body.boundaryPoints.length < 3 || req.body.boundaryPoints.length > 50))) return res.status(400).json({ error: "A field boundary must contain 3 to 50 coordinate points" });
     boundaryPoints = req.body.boundaryPoints.map((point) => ({ latitude: parseCoordinate(point?.latitude, -90, 90), longitude: parseCoordinate(point?.longitude, -180, 180) }));
     if (boundaryPoints.some((point) => !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude))) return res.status(400).json({ error: "Every boundary point must have a valid latitude and longitude" });
-    if (new Set(boundaryPoints.map((point) => `${point.latitude},${point.longitude}`)).size < 3) return res.status(400).json({ error: "A field boundary must have at least 3 distinct points" });
-    if (latitude === null) {
+    if (boundaryPoints.length && new Set(boundaryPoints.map((point) => `${point.latitude},${point.longitude}`)).size < 3) return res.status(400).json({ error: "A field boundary must have at least 3 distinct points" });
+    if (boundaryPoints.length && latitude === null) {
       latitude = boundaryPoints.reduce((total, point) => total + point.latitude, 0) / boundaryPoints.length;
       longitude = boundaryPoints.reduce((total, point) => total + point.longitude, 0) / boundaryPoints.length;
     }
   }
   if (sowingDate && !validDateOnly(sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
-  const field = { id: crypto.randomUUID(), userId: req.user.id, name, area: Number(area), crop: crop || "Not selected", stage, sowingDate: sowingDate || null, latitude, longitude, boundaryPoints, revision: 0, createdAt: new Date().toISOString() };
-  await updateStore((data) => ({ ...data, fields: [field, ...(data.fields || [])] }));
-  res.status(201).json(field);
+  const newField = { id: crypto.randomUUID(), userId: req.user.id, ...(clientMutationId ? { clientMutationId } : {}), name, area: Number(area), crop: crop || "Not selected", stage, sowingDate: sowingDate || null, latitude, longitude, boundaryPoints, revision: 0, createdAt: new Date().toISOString() };
+  let field;
+  let created = false;
+  await updateStore((data) => {
+    const existing = clientMutationId ? (data.fields || []).find((item) => item.userId === req.user.id && item.clientMutationId === clientMutationId) : null;
+    if (existing) { field = existing; return data; }
+    field = newField;
+    created = true;
+    return { ...data, fields: [field, ...(data.fields || [])] };
+  });
+  res.status(created ? 201 : 200).json(field);
 });
 
 app.get("/api/fields/:fieldId/soil-tests", requireAuth, async (req, res) => {
