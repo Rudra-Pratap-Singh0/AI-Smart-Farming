@@ -48,7 +48,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Field-specific irrigation estimates using crop stage, field area, recent sensor readings, and forecast weather
 - Expandable explanations for crop selection, irrigation contributors, and disease-risk score thresholds
 - Field-linked soil-test history with NPK/pH trend charts
-- In-app reminders for due-today, due-tomorrow, and overdue farm tasks
+- In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
 - Field-specific seven-day crop action calendar with forecast-rain review notes
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Offline app-shell support, per-farmer cached field/task snapshots, and queued task creation that syncs on reconnect; field edits remain online-only and rejected queued tasks are surfaced for review
@@ -66,7 +66,7 @@ Registered farmers can request a crop-aware irrigation estimate with `POST /api/
 
 Soil tests are stored per field using `POST /api/fields/:fieldId/soil-tests`; `GET` on the same route returns chronological results. Enter lab values with consistent units to make the trend comparison meaningful. The prototype does not yet parse uploaded lab-report files.
 
-The alert center creates in-app reminders when a task is due today, tomorrow, or overdue. Push, SMS, and email delivery and reminder preferences are not included yet.
+The alert center creates in-app reminders when an enabled task is due tomorrow, today, or overdue. Farmers can change task categories and timing windows in the alert center. Push, SMS, email, and background delivery are not included yet.
 
 Set a field's sowing date in Farm & Field Management to generate its seven-day crop-stage calendar. Calendar actions and rainfall adjustments are prototype suggestions; they do not automatically modify saved tasks and need local agronomic validation.
 

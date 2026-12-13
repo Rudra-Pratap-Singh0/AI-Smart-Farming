@@ -892,8 +892,42 @@ app.delete("/api/sensors/:sensorId", requireAuth, async (req, res) => {
   res.status(204).end();
 });
 
+const reminderTaskTypes = ["Irrigation", "Sowing", "Fertilizer", "Spray", "Harvest"];
+const reminderStatuses = ["tomorrow", "today", "overdue"];
+function defaultReminderPreferences() {
+  return { taskTypes: Object.fromEntries(reminderTaskTypes.map((type) => [type, true])), timing: Object.fromEntries(reminderStatuses.map((status) => [status, true])) };
+}
+
+app.get("/api/reminder-preferences", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const saved = (store.notificationPreferences || []).find((item) => item.userId === req.user.id);
+  res.json(saved?.preferences || defaultReminderPreferences());
+});
+
+app.put("/api/reminder-preferences", requireAuth, async (req, res) => {
+  const input = req.body?.preferences;
+  const validMap = (value, keys) => value && typeof value === "object" && !Array.isArray(value) && keys.every((key) => typeof value[key] === "boolean");
+  if (!validMap(input?.taskTypes, reminderTaskTypes) || !validMap(input?.timing, reminderStatuses)) return res.status(400).json({ error: "Choose on or off for every reminder type and timing option" });
+  const preferences = { taskTypes: Object.fromEntries(reminderTaskTypes.map((key) => [key, input.taskTypes[key]])), timing: Object.fromEntries(reminderStatuses.map((key) => [key, input.timing[key]])) };
+  await updateStore((data) => ({
+    ...data,
+    notificationPreferences: [
+      { userId: req.user.id, preferences, updatedAt: new Date().toISOString() },
+      ...(data.notificationPreferences || []).filter((item) => item.userId !== req.user.id)
+    ],
+    notifications: (data.notifications || []).map((item) => {
+      if (item.userId !== req.user.id || !item.reminderKey) return item;
+      const typeEnabled = item.reminderType ? preferences.taskTypes[item.reminderType] : true;
+      const timingEnabled = item.reminderStatus ? preferences.timing[item.reminderStatus] : true;
+      return typeEnabled && timingEnabled ? item : { ...item, read: true };
+    })
+  }));
+  res.json(preferences);
+});
+
 app.get("/api/notifications", requireAuth, async (req, res) => {
   const store = await readStore();
+  const savedPreferences = (store.notificationPreferences || []).find((item) => item.userId === req.user.id)?.preferences || defaultReminderPreferences();
   const saved = (store.notifications || []).filter((item) => item.userId === req.user.id);
   const system = saved.length ? [] : [
     { id: "welcome-alert", userId: req.user.id, level: "Normal", title: "Farm alert center is active", detail: "You will see field, inventory, and weather warnings here.", read: false, createdAt: new Date().toISOString() },
@@ -901,16 +935,17 @@ app.get("/api/notifications", requireAuth, async (req, res) => {
   ];
   const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   const existingKeys = new Set(saved.map((item) => item.reminderKey).filter(Boolean));
-  const taskReminders = (store.farmTasks || []).filter((task) => task.userId === req.user.id && !task.done && /^\d{4}-\d{2}-\d{2}$/.test(task.due || "")).flatMap((task) => {
+  const taskReminders = (store.farmTasks || []).filter((task) => task.userId === req.user.id && !task.done && savedPreferences.taskTypes[task.type] !== false && /^\d{4}-\d{2}-\d{2}$/.test(task.due || "")).flatMap((task) => {
     const due = Date.parse(`${task.due}T00:00:00Z`);
     const days = Math.round((due - today) / 86400000);
     if (days < -30 || days > 1) return [];
     const status = days < 0 ? "overdue" : days === 0 ? "today" : "tomorrow";
+    if (savedPreferences.timing[status] === false) return [];
     const reminderKey = `${task.id}:${task.due}:${status}`;
     if (existingKeys.has(reminderKey)) return [];
     const title = status === "overdue" ? `Farm task overdue: ${task.title}` : status === "today" ? `Farm task due today: ${task.title}` : `Farm task due tomorrow: ${task.title}`;
     const detail = `${task.type} task · due ${task.due}. Open Farm Task Manager to update its status.`;
-    return [{ id: crypto.randomUUID(), userId: req.user.id, sourceTaskId: task.id, reminderKey, level: status === "tomorrow" ? "Normal" : "Warning", title, detail, read: false, createdAt: new Date().toISOString() }];
+    return [{ id: crypto.randomUUID(), userId: req.user.id, sourceTaskId: task.id, reminderKey, reminderType: task.type, reminderStatus: status, level: status === "tomorrow" ? "Normal" : "Warning", title, detail, read: false, createdAt: new Date().toISOString() }];
   });
   const created = [...system, ...taskReminders];
   if (created.length) await updateStore((data) => ({ ...data, notifications: [...created, ...(data.notifications || [])] }));
