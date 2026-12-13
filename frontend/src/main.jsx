@@ -20,5 +20,12 @@ import "./field-map.css";
 import "./irrigation-planner.css";
 import "./soil-history.css";
 import "./crop-calendar.css";
+import "./weather-alerts.css";
 
 createRoot(document.getElementById("root")).render(<App />);
+
+if ("serviceWorker" in navigator && (import.meta.env.PROD || location.hostname === "localhost")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
+  });
+}

@@ -35,13 +35,23 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Farmer account registration and login with hashed passwords and JWT sessions
 - Persistent local data store for farmer accounts and image-screening requests
 - Live seven-day weather data from Open-Meteo, with a safe fallback when unavailable
+- Field- and season-based profitability records comparing planned and actual yield, price, cost, break-even, and profit using farmer-entered values
+- Community pest watch that shares district-level aggregated reports only after three distinct farmers report the same crop issue; reports are unverified
+- Input-plan comparison for field-level seed, fertilizer, irrigation water, and entered costs, with transparent relative resource-use calculations
+- Field-season post-harvest plans for harvest quantities, storage capacity, moisture checks, farmer-assessed risk, and transport pickup
+- QR-linked harvest lots with per-field buyer consent, public read-only records, and revocable sharing links
+- Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, and revocation
+- Field-season harvest feedback with yield/quality entries and comparison against recorded planned yield and costs
 - Authenticated leaf image intake for JPG, PNG, and WEBP files up to 5 MB
 - Farmer-managed field sensors with per-device keys and timestamped moisture, temperature, humidity, and pH readings
 - Farmer field coordinate maps with optional boundary polygons
 - Field-specific irrigation estimates using crop stage, field area, recent sensor readings, and forecast weather
+- Expandable explanations for crop selection, irrigation contributors, and disease-risk score thresholds
 - Field-linked soil-test history with NPK/pH trend charts
 - In-app reminders for due-today, due-tomorrow, and overdue farm tasks
 - Field-specific seven-day crop action calendar with forecast-rain review notes
+- GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
+- Offline app-shell support, per-farmer cached field/task snapshots, and queued task creation that syncs on reconnect; field edits remain online-only and rejected queued tasks are surfaced for review
 
 Before deploying, copy `backend/.env.example` to `backend/.env` and set a strong `JWT_SECRET`. The local JSON store is useful for development; switch it to a managed database before a multi-user production deployment.
 
@@ -58,3 +68,5 @@ Soil tests are stored per field using `POST /api/fields/:fieldId/soil-tests`; `G
 The alert center creates in-app reminders when a task is due today, tomorrow, or overdue. Push, SMS, and email delivery and reminder preferences are not included yet.
 
 Set a field's sowing date in Farm & Field Management to generate its seven-day crop-stage calendar. Calendar actions and rainfall adjustments are prototype suggestions; they do not automatically modify saved tasks and need local agronomic validation.
+
+Weather watches are available for fields with GPS coordinates. Current prototype thresholds are illustrative and are not official severe-weather alerts; verify forecasts and precautions with local authorities.

@@ -174,13 +174,13 @@ app.get("/api/auth/me", requireAuth, async (req, res) => {
 async function fetchWeatherForecast(latitude = 26.8467, longitude = 80.9462) {
   try {
     const url = new URL("https://api.open-meteo.com/v1/forecast");
-    url.search = new URLSearchParams({ latitude, longitude, current: "temperature_2m,relative_humidity_2m,precipitation,weather_code", daily: "temperature_2m_max,temperature_2m_min,precipitation_sum", timezone: "auto", forecast_days: "7" });
+    url.search = new URLSearchParams({ latitude, longitude, current: "temperature_2m,relative_humidity_2m,precipitation,weather_code", daily: "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max", timezone: "auto", forecast_days: "7" });
     const response = await fetch(url);
     if (!response.ok) throw new Error("Weather provider unavailable");
     const data = await response.json();
     return { source: "Open-Meteo", live: true, current: data.current, daily: data.daily };
   } catch {
-    return { source: "Cached demo", live: false, current: { temperature_2m: 29, relative_humidity_2m: 61, precipitation: 0 }, daily: { time: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_sum: [] } };
+    return { source: "Cached demo", live: false, current: { temperature_2m: 29, relative_humidity_2m: 61, precipitation: 0 }, daily: { time: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_sum: [], wind_speed_10m_max: [] } };
   }
 }
 
@@ -244,9 +244,270 @@ app.post("/api/economics/expenses", requireAuth, async (req, res) => {
   res.status(201).json(expense);
 });
 
+app.get("/api/community/outbreaks", async (_req, res) => {
+  const store = await readStore();
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const grouped = new Map();
+  for (const report of store.outbreakReports || []) {
+    if (Date.parse(`${report.observedOn}T00:00:00Z`) < cutoff) continue;
+    const key = `${report.regionKey}|${report.cropKey}|${report.pestKey}`;
+    const current = grouped.get(key) || { region: report.region, crop: report.crop, pest: report.pest, farmers: new Set(), reports: 0, latestObservedOn: report.observedOn };
+    current.farmers.add(report.userId);
+    current.reports += 1;
+    if (report.observedOn > current.latestObservedOn) current.latestObservedOn = report.observedOn;
+    grouped.set(key, current);
+  }
+  const signals = [...grouped.values()].filter((item) => item.farmers.size >= 3).map(({ farmers, ...item }) => ({ ...item, farmerCount: farmers.size, status: "Community reports · unverified" }));
+  res.json({ windowDays: 30, minimumDistinctFarmers: 3, signals: signals.sort((a, b) => b.latestObservedOn.localeCompare(a.latestObservedOn)) });
+});
+
+app.post("/api/community/outbreak-reports", requireAuth, async (req, res) => {
+  const clean = (value, max) => typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  const region = clean(req.body?.region, 80);
+  const crop = clean(req.body?.crop, 50);
+  const pest = clean(req.body?.pest, 80);
+  const observedOn = req.body?.observedOn;
+  if (!region || region.length > 80 || !/^[\p{L}\p{N} .,'()-]+$/u.test(region)) return res.status(400).json({ error: "Enter a district or broader region (up to 80 characters)" });
+  if (!crop || crop.length > 50 || !pest || pest.length > 80) return res.status(400).json({ error: "Crop and pest/disease names are required" });
+  const observedTime = typeof observedOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(observedOn) ? Date.parse(`${observedOn}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(observedTime) || new Date(observedTime).toISOString().slice(0, 10) !== observedOn || observedTime > Date.now() || observedTime < Date.now() - 30 * 86400000) return res.status(400).json({ error: "Observation date must be within the last 30 days" });
+  const report = { id: crypto.randomUUID(), userId: req.user.id, region, regionKey: region.toLocaleLowerCase(), crop, cropKey: crop.toLocaleLowerCase(), pest, pestKey: pest.toLocaleLowerCase(), observedOn, createdAt: new Date().toISOString() };
+  await updateStore((data) => ({ ...data, outbreakReports: [report, ...(data.outbreakReports || [])] }));
+  res.status(201).json({ accepted: true, message: "Report received. It contributes to a regional signal only after reports from at least three distinct farmers." });
+});
+
 app.get("/api/fields", requireAuth, async (req, res) => {
   const store = await readStore();
   res.json((store.fields || []).filter((field) => field.userId === req.user.id));
+});
+
+function summarizeProfitability(field, record) {
+  const summarize = (entry) => {
+    if (entry.yieldKgPerAcre == null || entry.pricePerQuintal == null || entry.costPerAcre == null) return null;
+    const totalYieldKg = entry.yieldKgPerAcre * field.area;
+    const revenue = totalYieldKg / 100 * entry.pricePerQuintal;
+    const cost = entry.costPerAcre * field.area;
+    const profit = revenue - cost;
+    return { totalYieldKg, revenue: Math.round(revenue), cost: Math.round(cost), profit: Math.round(profit), breakEvenPricePerQuintal: totalYieldKg ? Number((cost / (totalYieldKg / 100)).toFixed(2)) : null, roiPercent: cost ? Number((profit / cost * 100).toFixed(1)) : null };
+  };
+  return { ...record, field: { id: field.id, name: field.name, crop: field.crop, area: field.area, areaUnit: "acre" }, plannedSummary: summarize(record.planned), actualSummary: summarize(record.actual) };
+}
+
+app.get("/api/fields/:fieldId/profitability", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const season = Number(req.query.season);
+  const records = (store.profitabilityPlans || []).filter((item) => item.fieldId === field.id && item.userId === req.user.id && (!Number.isInteger(season) || item.season === season));
+  res.json(records.map((record) => summarizeProfitability(field, record)));
+});
+
+app.put("/api/fields/:fieldId/profitability", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const season = Number(req.body?.season);
+  if (!Number.isInteger(season) || season < 2000 || season > 2100) return res.status(400).json({ error: "Season must be a year between 2000 and 2100" });
+  const parseEntry = (entry) => {
+    const result = {};
+    for (const key of ["yieldKgPerAcre", "pricePerQuintal", "costPerAcre"]) {
+      const value = entry?.[key];
+      if (value === "" || value === null || value === undefined) { result[key] = null; continue; }
+      if (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 1_000_000_000) throw new Error("Yield, price, and cost must be valid non-negative numbers");
+      result[key] = Number(value);
+    }
+    if (Object.values(result).every((value) => value === null)) return result;
+    if (Object.values(result).some((value) => value === null)) throw new Error("For each estimate, enter yield, selling price, and cost together");
+    return result;
+  };
+  let planned, actual;
+  try { planned = parseEntry(req.body?.planned); actual = parseEntry(req.body?.actual); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  if (Object.values(planned).every((value) => value === null) && Object.values(actual).every((value) => value === null)) return res.status(400).json({ error: "Enter planned or actual yield, price, and cost" });
+  let saved;
+  await updateStore((data) => {
+    const all = data.profitabilityPlans || [];
+    const existing = all.find((item) => item.userId === req.user.id && item.fieldId === field.id && item.season === season);
+    saved = { ...(existing || {}), id: existing?.id || crypto.randomUUID(), userId: req.user.id, fieldId: field.id, season, planned, actual, updatedAt: new Date().toISOString() };
+    return { ...data, profitabilityPlans: existing ? all.map((item) => item.id === existing.id ? saved : item) : [saved, ...all] };
+  });
+  res.json(summarizeProfitability(field, saved));
+});
+
+function harvestFeedbackSummary(field, feedback, store) {
+  const plan = (store.profitabilityPlans || []).find((item) => item.userId === feedback.userId && item.fieldId === field.id && item.season === feedback.season);
+  const plannedYieldKg = plan?.planned?.yieldKgPerAcre == null ? null : plan.planned.yieldKgPerAcre * field.area;
+  const plannedCost = plan?.planned?.costPerAcre == null ? null : plan.planned.costPerAcre * field.area;
+  const actualCost = plan?.actual?.costPerAcre == null ? null : plan.actual.costPerAcre * field.area;
+  const yieldDifferenceKg = plannedYieldKg === null ? null : feedback.harvestedQuantityKg - plannedYieldKg;
+  const costDifference = plannedCost === null || actualCost === null ? null : actualCost - plannedCost;
+  return {
+    ...feedback,
+    field: { id: field.id, name: field.name, crop: field.crop, area: field.area },
+    comparison: {
+      plannedYieldKg: plannedYieldKg === null ? null : Number(plannedYieldKg.toFixed(2)),
+      actualYieldKg: feedback.harvestedQuantityKg,
+      yieldDifferenceKg: yieldDifferenceKg === null ? null : Number(yieldDifferenceKg.toFixed(2)),
+      yieldDifferencePercent: plannedYieldKg ? Number((yieldDifferenceKg / plannedYieldKg * 100).toFixed(1)) : null,
+      plannedCost: plannedCost === null ? null : Math.round(plannedCost),
+      actualCost: actualCost === null ? null : Math.round(actualCost),
+      costDifference: costDifference === null ? null : Math.round(costDifference),
+      costDifferencePercent: plannedCost ? Number((costDifference / plannedCost * 100).toFixed(1)) : null
+    },
+    provenance: "Farmer-entered harvest feedback and recorded profitability plan; not independently verified."
+  };
+}
+
+app.get("/api/fields/:fieldId/harvest-feedback", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const season = Number(req.query.season);
+  const feedback = (store.harvestFeedback || []).find((item) => item.fieldId === field.id && item.userId === req.user.id && (!Number.isInteger(season) || item.season === season));
+  if (!feedback) return res.status(404).json({ error: "No harvest feedback saved for this field and season" });
+  res.json(harvestFeedbackSummary(field, feedback, store));
+});
+
+app.put("/api/fields/:fieldId/harvest-feedback", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const body = req.body || {};
+  const season = Number(body.season);
+  const harvestedQuantityKg = Number(body.harvestedQuantityKg);
+  if (!Number.isInteger(season) || season < 2000 || season > 2100) return res.status(400).json({ error: "Season must be a year between 2000 and 2100" });
+  if (!Number.isFinite(harvestedQuantityKg) || harvestedQuantityKg <= 0 || harvestedQuantityKg > 1_000_000_000) return res.status(400).json({ error: "Enter actual harvested quantity in kilograms" });
+  const moisturePercent = body.moisturePercent === "" || body.moisturePercent === null || body.moisturePercent === undefined ? null : Number(body.moisturePercent);
+  if (moisturePercent !== null && (!Number.isFinite(moisturePercent) || moisturePercent < 0 || moisturePercent > 100)) return res.status(400).json({ error: "Moisture must be between 0 and 100 percent" });
+  const rejectedKg = body.rejectedKg === "" || body.rejectedKg === null || body.rejectedKg === undefined ? null : Number(body.rejectedKg);
+  if (rejectedKg !== null && (!Number.isFinite(rejectedKg) || rejectedKg < 0 || rejectedKg > harvestedQuantityKg)) return res.status(400).json({ error: "Rejected quantity must be between zero and total harvested quantity" });
+  const harvestedOn = typeof body.harvestedOn === "string" ? body.harvestedOn : "";
+  if (!validDateOnly(harvestedOn) || Date.parse(`${harvestedOn}T00:00:00Z`) > Date.now()) return res.status(400).json({ error: "Enter a valid harvest date that is not in the future" });
+  const qualityGrade = typeof body.qualityGrade === "string" ? body.qualityGrade.trim().slice(0, 80) : "";
+  const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+  if (!qualityGrade && moisturePercent === null && rejectedKg === null && !notes) return res.status(400).json({ error: "Enter at least one quality detail: grade, moisture, rejected quantity, or notes" });
+  let saved;
+  await updateStore((data) => {
+    const records = data.harvestFeedback || [];
+    const existing = records.find((item) => item.userId === req.user.id && item.fieldId === field.id && item.season === season);
+    saved = { id: existing?.id || crypto.randomUUID(), userId: req.user.id, fieldId: field.id, season, harvestedQuantityKg, qualityGrade, moisturePercent, rejectedKg, harvestedOn, notes, updatedAt: new Date().toISOString() };
+    return { ...data, harvestFeedback: existing ? records.map((item) => item.id === existing.id ? saved : item) : [saved, ...records] };
+  });
+  res.json(harvestFeedbackSummary(field, saved, { ...store, profitabilityPlans: store.profitabilityPlans || [] }));
+});
+
+app.get("/api/fields/:fieldId/post-harvest", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const season = Number(req.query.season);
+  const plans = (store.postHarvestPlans || []).filter((item) => item.fieldId === field.id && item.userId === req.user.id && (!Number.isInteger(season) || item.season === season));
+  res.json(plans.sort((a, b) => b.season - a.season).map((plan) => {
+    const quantityForCapacity = plan.harvestedQuantityKg ?? plan.expectedQuantityKg;
+    return { ...plan, field: { id: field.id, name: field.name, crop: field.crop, area: field.area }, readiness: { quantityRecorded: quantityForCapacity !== null, storageSelected: plan.storageType !== "Not selected", capacityKnown: plan.storageCapacityKg !== null, capacityShortfall: plan.storageCapacityKg !== null && quantityForCapacity !== null && quantityForCapacity > plan.storageCapacityKg, moistureChecked: plan.moistureChecked, transportPlanned: plan.transportMethod !== "Not planned" && Boolean(plan.pickupDate) } };
+  }));
+});
+
+app.put("/api/fields/:fieldId/post-harvest", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const body = req.body || {};
+  const season = Number(body.season);
+  if (!Number.isInteger(season) || season < 2000 || season > 2100) return res.status(400).json({ error: "Season must be a year between 2000 and 2100" });
+  const parseQuantity = (value, label) => {
+    if (value === "" || value === null || value === undefined) return null;
+    if (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 1_000_000_000) throw new Error(`${label} must be a valid non-negative number`);
+    return Number(value);
+  };
+  const parseDate = (value, label, futureAllowed) => {
+    if (!value) return null;
+    if (!validDateOnly(value, true)) throw new Error(`${label} must be a valid date`);
+    if (!futureAllowed && Date.parse(`${value}T00:00:00Z`) > Date.now()) throw new Error(`${label} cannot be in the future`);
+    return value;
+  };
+  const storageOptions = ["Not selected", "Dry on-farm store", "Warehouse", "Cold storage", "Other"];
+  const riskOptions = ["Not assessed", "Low", "Medium", "High"];
+  const transportOptions = ["Not planned", "Tractor/trolley", "Truck", "Other"];
+  let expectedQuantityKg, harvestedQuantityKg, storageCapacityKg, plannedHarvestDate, actualHarvestDate, pickupDate;
+  try {
+    expectedQuantityKg = parseQuantity(body.expectedQuantityKg, "Expected quantity");
+    harvestedQuantityKg = parseQuantity(body.harvestedQuantityKg, "Harvested quantity");
+    storageCapacityKg = parseQuantity(body.storageCapacityKg, "Storage capacity");
+    plannedHarvestDate = parseDate(body.plannedHarvestDate, "Planned harvest date", true);
+    actualHarvestDate = parseDate(body.actualHarvestDate, "Actual harvest date", false);
+    pickupDate = parseDate(body.pickupDate, "Transport pickup date", true);
+  } catch (error) { return res.status(400).json({ error: error.message }); }
+  const storageType = storageOptions.includes(body.storageType) ? body.storageType : "Not selected";
+  const spoilageRisk = riskOptions.includes(body.spoilageRisk) ? body.spoilageRisk : "Not assessed";
+  const transportMethod = transportOptions.includes(body.transportMethod) ? body.transportMethod : "Not planned";
+  const destination = typeof body.destination === "string" ? body.destination.trim().slice(0, 120) : "";
+  const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+  if (!plannedHarvestDate && !actualHarvestDate && expectedQuantityKg === null && harvestedQuantityKg === null && storageType === "Not selected" && transportMethod === "Not planned" && !notes) return res.status(400).json({ error: "Add a harvest date, quantity, storage, transport, or planning note before saving" });
+  let saved;
+  await updateStore((data) => {
+    const all = data.postHarvestPlans || [];
+    const existing = all.find((item) => item.userId === req.user.id && item.fieldId === field.id && item.season === season);
+    saved = { id: existing?.id || crypto.randomUUID(), userId: req.user.id, fieldId: field.id, season, plannedHarvestDate, actualHarvestDate, expectedQuantityKg, harvestedQuantityKg, storageType, storageCapacityKg, moistureChecked: body.moistureChecked === true, spoilageRisk, transportMethod, pickupDate, destination, notes, updatedAt: new Date().toISOString() };
+    return { ...data, postHarvestPlans: existing ? all.map((item) => item.id === existing.id ? saved : item) : [saved, ...all] };
+  });
+  const quantityForCapacity = harvestedQuantityKg ?? expectedQuantityKg;
+  res.json({ ...saved, field: { id: field.id, name: field.name, crop: field.crop, area: field.area }, readiness: { quantityRecorded: quantityForCapacity !== null, storageSelected: storageType !== "Not selected", capacityKnown: storageCapacityKg !== null, capacityShortfall: storageCapacityKg !== null && quantityForCapacity !== null && quantityForCapacity > storageCapacityKg, moistureChecked: saved.moistureChecked, transportPlanned: transportMethod !== "Not planned" && Boolean(pickupDate) } });
+});
+
+const traceabilityFields = ["crop", "season", "harvestDate", "quantityKg", "grade", "cropHistory", "inputRecords"];
+function publicTraceabilityLot(lot) {
+  const visible = {};
+  for (const key of traceabilityFields) if (lot.sharedFields?.[key]) visible[key] = lot.details[key];
+  return { lotCode: lot.lotCode, recordedAt: lot.createdAt, verified: false, provenance: "Farmer-entered information; not independently verified", details: visible };
+}
+
+app.get("/api/traceability/lots", requireAuth, async (req, res) => {
+  const store = await readStore();
+  res.json((store.traceabilityLots || []).filter((lot) => lot.userId === req.user.id).map((lot) => ({ ...lot, publicPath: `/traceability/${lot.publicId}` })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+});
+
+app.post("/api/traceability/lots", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.body?.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const season = Number(req.body?.season);
+  if (!Number.isInteger(season) || season < 2000 || season > 2100) return res.status(400).json({ error: "Season must be a year between 2000 and 2100" });
+  const harvestDate = req.body?.harvestDate;
+  if (!validDateOnly(harvestDate) || Date.parse(`${harvestDate}T00:00:00Z`) > Date.now()) return res.status(400).json({ error: "Enter a valid harvest date that is not in the future" });
+  const quantityKg = Number(req.body?.quantityKg);
+  if (!Number.isFinite(quantityKg) || quantityKg <= 0 || quantityKg > 1_000_000_000) return res.status(400).json({ error: "Harvest quantity must be a positive value in kilograms" });
+  const grade = typeof req.body?.grade === "string" ? req.body.grade.trim().slice(0, 80) : "";
+  const cropHistory = typeof req.body?.cropHistory === "string" ? req.body.cropHistory.trim().slice(0, 500) : "";
+  const inputRecords = typeof req.body?.inputRecords === "string" ? req.body.inputRecords.trim().slice(0, 500) : "";
+  const lotName = typeof req.body?.lotName === "string" ? req.body.lotName.trim().slice(0, 80) : "";
+  const requestedShares = req.body?.sharedFields || {};
+  const sharedFields = Object.fromEntries(traceabilityFields.map((key) => [key, requestedShares[key] === true]));
+  const lot = { id: crypto.randomUUID(), publicId: randomBytes(24).toString("hex"), lotCode: `LOT-${randomBytes(6).toString("hex").toUpperCase()}`, userId: req.user.id, fieldId: field.id, lotName, active: true, sharedFields, details: { crop: field.crop, season, harvestDate, quantityKg, grade, cropHistory, inputRecords }, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  await updateStore((data) => ({ ...data, traceabilityLots: [lot, ...(data.traceabilityLots || [])] }));
+  res.status(201).json({ ...lot, publicPath: `/traceability/${lot.publicId}` });
+});
+
+app.patch("/api/traceability/lots/:lotId", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const lot = (store.traceabilityLots || []).find((item) => item.id === req.params.lotId && item.userId === req.user.id);
+  if (!lot) return res.status(404).json({ error: "Traceability lot not found" });
+  let updated = lot;
+  if (req.body?.sharedFields !== undefined) {
+    if (!req.body.sharedFields || typeof req.body.sharedFields !== "object" || Array.isArray(req.body.sharedFields)) return res.status(400).json({ error: "Shared fields must be an object of consent choices" });
+    updated = { ...updated, sharedFields: Object.fromEntries(traceabilityFields.map((key) => [key, req.body.sharedFields[key] === true])) };
+  }
+  if (typeof req.body?.active === "boolean") updated = { ...updated, active: req.body.active };
+  updated = { ...updated, updatedAt: new Date().toISOString() };
+  await updateStore((data) => ({ ...data, traceabilityLots: (data.traceabilityLots || []).map((item) => item.id === lot.id ? updated : item) }));
+  res.json({ ...updated, publicPath: `/traceability/${updated.publicId}` });
+});
+
+app.get("/api/traceability/lots/:publicId", async (req, res) => {
+  const store = await readStore();
+  const lot = (store.traceabilityLots || []).find((item) => item.publicId === req.params.publicId && item.active);
+  if (!lot) return res.status(404).json({ error: "This harvest lot link is unavailable or has been revoked" });
+  res.json(publicTraceabilityLot(lot));
 });
 
 app.post("/api/fields", requireAuth, async (req, res) => {
@@ -340,6 +601,173 @@ app.get("/api/fields/:fieldId/calendar", requireAuth, async (req, res) => {
   });
 });
 
+app.get("/api/fields/:fieldId/weather-alerts", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const hasLocation = field.latitude !== null && field.latitude !== undefined && field.longitude !== null && field.longitude !== undefined && Number.isFinite(Number(field.latitude)) && Number.isFinite(Number(field.longitude));
+  if (!hasLocation) return res.status(400).json({ error: "Add GPS coordinates to this field for location-specific weather alerts" });
+  const weather = await fetchWeatherForecast(Number(field.latitude), Number(field.longitude));
+  const daily = weather.daily || {};
+  const alerts = [];
+  const days = (daily.time || []).map((date, index) => ({
+    date,
+    maxTemp: number(daily.temperature_2m_max?.[index], NaN),
+    minTemp: number(daily.temperature_2m_min?.[index], NaN),
+    rain: number(daily.precipitation_sum?.[index], 0),
+    wind: number(daily.wind_speed_10m_max?.[index], 0)
+  }));
+  for (const day of days) {
+    const add = (hazard, detail) => alerts.push({ id: `${field.id}-${day.date}-${hazard}`, date: day.date, hazard, level: "Watch", detail });
+    if (day.maxTemp >= 40) add("Extreme heat", `Forecast high is ${day.maxTemp}°C. Check crop water stress early and follow locally approved heat precautions.`);
+    if (day.minTemp <= 2) add("Possible frost", `Forecast low is ${day.minTemp}°C. Check local frost guidance and protect sensitive crops where appropriate.`);
+    if (day.rain >= 50) add("Heavy rain", `${day.rain} mm of rain is forecast. Review field drainage and reassess irrigation after rainfall.`);
+    if (day.wind >= 40) add("Strong wind", `Wind may reach ${day.wind} km/h. Review field work and avoid spraying in unsuitable wind conditions.`);
+  }
+  let dryStart = -1;
+  for (let index = 0; index <= days.length; index += 1) {
+    if (index < days.length && days[index].rain < 1) {
+      if (dryStart < 0) dryStart = index;
+      continue;
+    }
+    if (dryStart >= 0 && index - dryStart >= 5) alerts.push({
+      id: `${field.id}-${days[dryStart].date}-dry-spell`,
+      date: days[dryStart].date,
+      hazard: "Extended dry spell",
+      level: "Watch",
+      detail: `The forecast shows ${index - dryStart} consecutive days with under 1 mm rain per day. Monitor root-zone moisture and review the crop-aware water plan.`
+    });
+    dryStart = -1;
+  }
+  res.json({ field: { id: field.id, name: field.name, crop: field.crop }, source: weather.source, live: weather.live, alerts, thresholds: { heatC: 40, frostC: 2, heavyRainMmPerDay: 50, windKmh: 40, drySpellDays: 5 }, limitation: "Thresholds are illustrative watches, not official warnings. Forecasts can change; confirm conditions with local authorities and field observations." });
+});
+
+const collaborationSections = ["fieldProfile", "soilTests", "sensorReadings", "postHarvestPlans", "profitabilityPlans", "tasks"];
+
+app.post("/api/collaborations", requireAuth, async (req, res) => {
+  if (req.user.role !== "farmer") return res.status(403).json({ error: "Only a farmer can invite a field advisor" });
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid advisor email address" });
+  const fieldIds = Array.isArray(req.body?.fieldIds) ? [...new Set(req.body.fieldIds)] : [];
+  const sections = Array.isArray(req.body?.sections) ? [...new Set(req.body.sections)] : [];
+  const store = await readStore();
+  const farmer = store.users.find((item) => item.id === req.user.id);
+  if (farmer?.email === email) return res.status(400).json({ error: "You cannot invite your own account" });
+  const ownedFields = (store.fields || []).filter((field) => field.userId === req.user.id && fieldIds.includes(field.id));
+  if (!fieldIds.length || fieldIds.length > 20 || ownedFields.length !== fieldIds.length) return res.status(400).json({ error: "Select 1 to 20 fields that belong to your account" });
+  if (!sections.length || sections.some((section) => !collaborationSections.includes(section))) return res.status(400).json({ error: "Choose at least one valid data section to share" });
+  const now = Date.now();
+  const existing = (store.collaborations || []).find((item) => item.farmerId === req.user.id && item.invitedEmail === email && item.status !== "revoked" && (item.status !== "pending" || Date.parse(item.expiresAt) > now));
+  if (existing) return res.status(409).json({ error: "An active or pending invite already exists for this advisor email" });
+  const fieldRefs = ownedFields.map((field) => ({ ref: randomBytes(12).toString("hex"), fieldId: field.id }));
+  const invitation = { id: crypto.randomUUID(), inviteCode: randomBytes(32).toString("hex"), farmerId: req.user.id, invitedEmail: email, fieldIds, fieldRefs, sections, status: "pending", expiresAt: new Date(now + 14 * 86400000).toISOString(), createdAt: new Date().toISOString(), advisorId: null };
+  await updateStore((data) => ({ ...data, collaborations: [invitation, ...(data.collaborations || [])] }));
+  res.status(201).json({ ...invitation, fieldNames: ownedFields.map((field) => field.name), invitePath: `/advisor-invite/${invitation.inviteCode}` });
+});
+
+app.get("/api/collaborations", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const fields = store.fields || [];
+  const users = store.users || [];
+  const records = (store.collaborations || []).filter((item) => item.farmerId === req.user.id).map((item) => ({ ...item, status: item.status === "pending" && Date.parse(item.expiresAt) <= Date.now() ? "expired" : item.status, advisorName: users.find((user) => user.id === item.advisorId)?.name || null, fieldNames: fields.filter((field) => item.fieldIds.includes(field.id)).map((field) => field.name), followUps: (store.farmTasks || []).filter((task) => task.collaborationId === item.id) }));
+  res.json(records);
+});
+
+app.get("/api/advisor/collaborations", requireAuth, async (req, res) => {
+  const store = await readStore();
+  res.json((store.collaborations || []).filter((item) => item.advisorId === req.user.id && item.status === "accepted").map((item) => ({ id: item.id, sections: item.sections, fields: (item.fieldRefs || []).map((entry, index) => ({ id: entry.ref, name: item.sections.includes("fieldProfile") ? (store.fields || []).find((field) => field.id === entry.fieldId)?.name || "Shared field" : `Shared field ${index + 1}` })), acceptedAt: item.acceptedAt })));
+});
+
+app.post("/api/collaborations/invites/:inviteCode/accept", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const invite = (store.collaborations || []).find((item) => item.inviteCode === req.params.inviteCode);
+  const user = (store.users || []).find((item) => item.id === req.user.id);
+  if (!invite || invite.status !== "pending") return res.status(404).json({ error: "Invite is unavailable or already used" });
+  if (Date.parse(invite.expiresAt) <= Date.now()) return res.status(410).json({ error: "This invite has expired; ask the farmer to send a new one" });
+  if (!user || user.email.toLowerCase() !== invite.invitedEmail || user.id === invite.farmerId) return res.status(403).json({ error: "Sign in with the invited email address to accept this invite" });
+  const acceptedAt = new Date().toISOString();
+  const updated = { ...invite, status: "accepted", advisorId: user.id, acceptedAt };
+  await updateStore((data) => ({ ...data, collaborations: (data.collaborations || []).map((item) => item.id === invite.id ? updated : item) }));
+  res.json({ id: updated.id, status: updated.status, sections: updated.sections });
+});
+
+app.get("/api/advisor/collaborations/:collaborationId/shared-data", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const collaboration = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && item.advisorId === req.user.id && item.status === "accepted");
+  if (!collaboration) return res.status(404).json({ error: "Active advisor access not found" });
+  const fields = (store.fields || []).filter((field) => field.userId === collaboration.farmerId && collaboration.fieldIds.includes(field.id));
+  const fieldIds = fields.map((field) => field.id);
+  const refFor = (fieldId) => (collaboration.fieldRefs || []).find((entry) => entry.fieldId === fieldId)?.ref || null;
+  const scopedRows = (rows) => rows.map(({ userId, fieldId, sensorId, createdBy, collaborationId, ...row }) => ({ ...row, ...(fieldId && refFor(fieldId) ? { fieldRef: refFor(fieldId) } : {}) }));
+  const data = {};
+  if (collaboration.sections.includes("fieldProfile")) data.fields = fields.map(({ id, name, area, crop, stage, sowingDate }) => ({ fieldRef: refFor(id), name, area, crop, stage, sowingDate }));
+  if (collaboration.sections.includes("soilTests")) data.soilTests = scopedRows((store.soilTests || []).filter((item) => item.userId === collaboration.farmerId && fieldIds.includes(item.fieldId)));
+  if (collaboration.sections.includes("sensorReadings")) {
+    const sensors = (store.sensors || []).filter((item) => item.userId === collaboration.farmerId && fieldIds.includes(item.fieldId));
+    const fieldRefBySensorId = Object.fromEntries(sensors.map((item) => [item.id, refFor(item.fieldId)]));
+    data.sensorReadings = (store.sensorReadings || []).filter((item) => Object.hasOwn(fieldRefBySensorId, item.sensorId)).slice(0, 100).map(({ sensorId, ...reading }) => ({ ...reading, fieldRef: fieldRefBySensorId[sensorId] }));
+  }
+  if (collaboration.sections.includes("postHarvestPlans")) data.postHarvestPlans = scopedRows((store.postHarvestPlans || []).filter((item) => item.userId === collaboration.farmerId && fieldIds.includes(item.fieldId)));
+  if (collaboration.sections.includes("profitabilityPlans")) data.profitabilityPlans = scopedRows((store.profitabilityPlans || []).filter((item) => item.userId === collaboration.farmerId && fieldIds.includes(item.fieldId)));
+  if (collaboration.sections.includes("tasks")) data.tasks = scopedRows((store.farmTasks || []).filter((item) => item.userId === collaboration.farmerId && fieldIds.includes(item.fieldId)));
+  const advisorFields = (collaboration.fieldRefs || []).map((entry, index) => ({ id: entry.ref, name: collaboration.sections.includes("fieldProfile") ? fields.find((field) => field.id === entry.fieldId)?.name || "Shared field" : `Shared field ${index + 1}` }));
+  res.json({ collaborationId: collaboration.id, fields: advisorFields, data });
+});
+
+app.get("/api/collaborations/:collaborationId/notes", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const collaboration = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && (item.farmerId === req.user.id || (item.advisorId === req.user.id && item.status === "accepted")));
+  if (!collaboration) return res.status(404).json({ error: "Collaboration not found" });
+  const notes = (store.collaborationNotes || []).filter((item) => item.collaborationId === collaboration.id).map((item) => {
+    const field = (store.fields || []).find((entry) => entry.id === item.fieldId);
+    return item.advisorId === req.user.id ? { ...item, fieldRef: (collaboration.fieldRefs || []).find((entry) => entry.fieldId === item.fieldId)?.ref || null, fieldId: undefined } : { ...item, fieldName: field?.name || null };
+  });
+  res.json(notes);
+});
+
+app.post("/api/collaborations/:collaborationId/notes", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const collaboration = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && item.advisorId === req.user.id && item.status === "accepted");
+  if (!collaboration) return res.status(404).json({ error: "Active advisor access not found" });
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  const fieldRef = req.body?.fieldRef || null;
+  const fieldId = fieldRef ? (collaboration.fieldRefs || []).find((entry) => entry.ref === fieldRef)?.fieldId : null;
+  if (text.length < 3 || text.length > 1500) return res.status(400).json({ error: "Advisor note must contain 3 to 1500 characters" });
+  if (fieldRef && !fieldId) return res.status(403).json({ error: "That field is outside the shared access scope" });
+  const note = { id: crypto.randomUUID(), collaborationId: collaboration.id, advisorId: req.user.id, fieldId, text, createdAt: new Date().toISOString() };
+  await updateStore((data) => ({ ...data, collaborationNotes: [note, ...(data.collaborationNotes || [])] }));
+  res.status(201).json({ ...note, fieldRef, fieldId: undefined });
+});
+
+app.post("/api/collaborations/:collaborationId/tasks", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const collaboration = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && item.advisorId === req.user.id && item.status === "accepted");
+  if (!collaboration) return res.status(404).json({ error: "Active advisor access not found" });
+  if (!collaboration.sections.includes("tasks")) return res.status(403).json({ error: "The farmer did not share the field-tasks section" });
+  const fieldId = (collaboration.fieldRefs || []).find((item) => item.ref === req.body?.fieldRef)?.fieldId;
+  const field = (store.fields || []).find((item) => item.userId === collaboration.farmerId && collaboration.fieldIds.includes(item.id) && item.id === fieldId);
+  if (!field) return res.status(403).json({ error: "Choose a field included in the shared access" });
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const type = req.body?.type || "Harvest";
+  const due = req.body?.due || "";
+  if (!title || title.length > 120) return res.status(400).json({ error: "Follow-up title must contain 1 to 120 characters" });
+  if (!["Irrigation", "Fertilizer", "Spray", "Sowing", "Harvest"].includes(type)) return res.status(400).json({ error: "Choose a valid follow-up type" });
+  if (due && !validDateOnly(due, true)) return res.status(400).json({ error: "Enter a valid follow-up due date" });
+  const task = { id: crypto.randomUUID(), userId: collaboration.farmerId, createdBy: req.user.id, collaborationId: collaboration.id, fieldId: field.id, field: field.name, title, type, due, done: false, createdAt: new Date().toISOString() };
+  await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])] }));
+  res.status(201).json(task);
+});
+
+app.delete("/api/collaborations/:collaborationId", requireAuth, async (req, res) => {
+  let revoked = false;
+  await updateStore((data) => ({ ...data, collaborations: (data.collaborations || []).map((item) => {
+    if (item.id !== req.params.collaborationId || item.farmerId !== req.user.id || item.status === "revoked") return item;
+    revoked = true; return { ...item, status: "revoked", revokedAt: new Date().toISOString() };
+  }) }));
+  if (!revoked) return res.status(404).json({ error: "Active collaboration not found" });
+  res.status(204).end();
+});
+
 app.get("/api/farm-tasks", requireAuth, async (req, res) => {
   const store = await readStore(); res.json((store.farmTasks || []).filter((task) => task.userId === req.user.id));
 });
@@ -352,7 +780,10 @@ app.post("/api/farm-tasks", requireAuth, async (req, res) => {
   if (cleanTitle.length > 120) return res.status(400).json({ error: "Task title must be 120 characters or fewer" });
   if (!taskTypes.includes(type)) return res.status(400).json({ error: "Choose a valid task type" });
   if (!validDue) return res.status(400).json({ error: "Due date must be a valid calendar date" });
-  const task = { id: crypto.randomUUID(), userId: req.user.id, title: cleanTitle, type, due, done: false, createdAt: new Date().toISOString() };
+  const clientMutationId = typeof req.body?.clientMutationId === "string" && /^[0-9a-f-]{36}$/i.test(req.body.clientMutationId) ? req.body.clientMutationId : null;
+  const existing = clientMutationId ? (await readStore()).farmTasks?.find((item) => item.userId === req.user.id && item.clientMutationId === clientMutationId) : null;
+  if (existing) return res.json(existing);
+  const task = { id: crypto.randomUUID(), userId: req.user.id, ...(clientMutationId ? { clientMutationId } : {}), title: cleanTitle, type, due, done: false, createdAt: new Date().toISOString() };
   await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])] })); res.status(201).json(task);
 });
 app.patch("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
@@ -606,9 +1037,15 @@ app.post("/api/irrigation", (req, res) => {
   const humidity = number(req.body?.humidity, 60);
   const rainfall = number(req.body?.rainfall, 20);
   const moisture = number(req.body?.moisture, 45);
-  const demand = Math.max(0, Math.round(55 + (temperature - 25) * 2 - humidity / 5 - rainfall / 8 - moisture / 3));
+  const rawDemand = 55 + (temperature - 25) * 2 - humidity / 5 - rainfall / 8 - moisture / 3;
+  const demand = Math.max(0, Math.round(rawDemand));
   const urgency = demand > 35 ? "High" : demand > 18 ? "Medium" : "Low";
-  res.json({ litersPerAcre: demand * 100, urgency, message: demand > 18 ? "Irrigate early morning or after sunset to reduce evaporation." : "Soil moisture is adequate; monitor again tomorrow." });
+  res.json({ litersPerAcre: demand * 100, urgency, message: demand > 18 ? "Irrigate early morning or after sunset to reduce evaporation." : "Soil moisture is adequate; monitor again tomorrow.", explanation: { rawScore: Number(rawDemand.toFixed(2)), factors: [
+    { name: "Temperature", value: `${temperature}°C`, contribution: Number(((temperature - 25) * 2).toFixed(2)), effect: "Higher temperature raises the demo demand score relative to 25°C." },
+    { name: "Humidity", value: `${humidity}%`, contribution: Number((-humidity / 5).toFixed(2)), effect: "Humidity subtracts from the demo demand score." },
+    { name: "Rainfall", value: `${rainfall} mm`, contribution: Number((-rainfall / 8).toFixed(2)), effect: "Rainfall subtracts from the demo demand score." },
+    { name: "Soil moisture", value: `${moisture}%`, contribution: Number((-moisture / 3).toFixed(2)), effect: "Higher soil moisture subtracts from the demo demand score." }
+  ], rule: "The score starts at 55; contributions are added, rounded, and floored at zero. Litres per acre equal the resulting score × 100. This is illustrative demo arithmetic, not a calibrated water recommendation." } });
 });
 
 app.post("/api/irrigation-plan", requireAuth, async (req, res) => {
@@ -653,6 +1090,13 @@ app.post("/api/irrigation-plan", requireAuth, async (req, res) => {
     dataSources: { moisture: moistureSource, temperature: recentReading?.readings?.temperature !== undefined ? "Sensor reading" : weather.live ? "Live weather" : "Weather fallback", humidity: recentReading?.readings?.humidity !== undefined ? "Sensor reading" : weather.live ? "Live weather" : "Weather fallback", forecast: weather.source, sensorRecordedAt: recentReading?.recordedAt || null },
     inputs: { moisturePercent: moisture, temperatureC: temperature, humidityPercent: humidity, forecastRainfallMm: rainfall, cropFactor, cropStageFactor: stageFactor },
     calculation: { moistureDemandLitersPerAcre: Math.round(moistureDemand), heatAdjustmentLitersPerAcre: Math.round(heatAdjustment), humidityReliefLitersPerAcre: Math.round(humidityRelief), rainfallReliefLitersPerAcre: Math.round(rainRelief) },
+    explanation: { baseDemandLitersPerAcre: Math.round(baseDemand), cropStageMultiplier: Number((cropFactor * stageFactor).toFixed(3)), factors: [
+      { name: "Soil moisture", value: `${moisture}%`, baseComponentLitersPerAcre: Math.round(moistureDemand), scaledContributionLitersPerAcre: Math.round(moistureDemand * cropFactor * stageFactor), effect: "Below 55% increases estimated demand; higher moisture reduces this component." },
+      { name: "Temperature", value: `${temperature}°C`, baseComponentLitersPerAcre: Math.round(heatAdjustment), scaledContributionLitersPerAcre: Math.round(heatAdjustment * cropFactor * stageFactor), effect: "Temperature above 30°C adds estimated demand." },
+      { name: "Humidity", value: `${humidity}%`, baseComponentLitersPerAcre: -Math.round(humidityRelief), scaledContributionLitersPerAcre: -Math.round(humidityRelief * cropFactor * stageFactor), effect: "Humidity above 65% reduces estimated demand." },
+      { name: "Forecast rainfall", value: `${rainfall} mm`, baseComponentLitersPerAcre: -Math.round(rainRelief), scaledContributionLitersPerAcre: -Math.round(rainRelief * cropFactor * stageFactor), effect: "Forecast rain reduces estimated demand in this prototype formula." },
+      { name: "Crop and stage", value: `${field.crop} · ${stage}`, multiplier: Number((cropFactor * stageFactor).toFixed(3)), effect: `Crop factor ${cropFactor} multiplied by stage factor ${stageFactor} scales the base demand.` }
+    ], limitation: "These contributions explain the prototype arithmetic. They are not measured crop water requirements or a calibrated agronomic model." },
     limitation: "Prototype planning estimate with illustrative crop/stage factors. It is not calibrated to local soil texture, crop coefficients, irrigation system efficiency, or field trials; check soil and local agronomy guidance before applying water."
   });
 });
@@ -661,7 +1105,11 @@ app.post("/api/disease-risk", (req, res) => {
   const temperature = number(req.body?.temperature, 28);
   const humidity = number(req.body?.humidity, 60);
   const moisture = number(req.body?.moisture, 45);
-  const riskScore = Math.max(8, Math.min(92, Math.round((humidity - 42) * 1.2 + (moisture - 25) * 0.55 + (temperature > 31 ? 9 : 0))));
+  const humidityContribution = (humidity - 42) * 1.2;
+  const moistureContribution = (moisture - 25) * 0.55;
+  const temperatureContribution = temperature > 31 ? 9 : 0;
+  const rawRiskScore = Math.round(humidityContribution + moistureContribution + temperatureContribution);
+  const riskScore = Math.max(8, Math.min(92, rawRiskScore));
   const level = riskScore >= 65 ? "High" : riskScore >= 35 ? "Medium" : "Low";
   const disease = humidity > 75 ? "Fungal leaf spot" : temperature > 33 ? "Heat stress" : "No dominant risk";
   const action = level === "High"
@@ -669,7 +1117,11 @@ app.post("/api/disease-risk", (req, res) => {
     : level === "Medium"
       ? "Check leaves every two days and avoid wetting foliage during irrigation."
       : "Current conditions are stable. Continue weekly crop scouting.";
-  res.json({ level, score: riskScore, disease, action, scannedAt: new Date().toISOString() });
+  res.json({ level, score: riskScore, disease, action, scannedAt: new Date().toISOString(), explanation: { rawScore: rawRiskScore, appliedScore: riskScore, factors: [
+    { name: "Humidity", value: `${humidity}%`, contribution: Number(humidityContribution.toFixed(1)), effect: "The demo score changes by 1.2 points per humidity percentage point from a 42% reference." },
+    { name: "Soil moisture", value: `${moisture}%`, contribution: Number(moistureContribution.toFixed(1)), effect: "The demo score changes by 0.55 points per moisture percentage point from a 25% reference." },
+    { name: "Temperature", value: `${temperature}°C`, contribution: temperatureContribution, effect: "Adds 9 points only when temperature is above 31°C." }
+  ], levelRule: "Low < 35, Medium 35–64, High ≥ 65 after the score is clamped to 8–92.", labelRule: "The displayed disease label uses separate demo rules: humidity > 75% selects Fungal leaf spot; otherwise temperature > 33°C selects Heat stress; otherwise No dominant risk.", limitation: "A rule-based screening score, not a diagnosis or calibrated probability. Confirm with field scouting or an agronomist." } });
 });
 
 app.get("/api/market-prices", (_req, res) => {
