@@ -194,7 +194,16 @@ app.get("/api/weather", async (req, res) => {
 
 app.post("/api/disease-screening", requireAuth, upload.single("leafImage"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Upload a JPG, PNG, or WEBP leaf image (max 5 MB)" });
-  const item = { id: crypto.randomUUID(), userId: req.user.id, fileName: req.file.originalname, mimeType: req.file.mimetype, bytes: req.file.size, crop: req.body.crop || "Unknown crop", status: "pending-model-analysis", createdAt: new Date().toISOString() };
+  const suppliedCrop = typeof req.body?.crop === "string" ? req.body.crop.trim() : "";
+  const fieldId = typeof req.body?.fieldId === "string" ? req.body.fieldId : "";
+  const store = await readStore();
+  const field = fieldId ? (store.fields || []).find((item) => item.id === fieldId && item.userId === req.user.id) : null;
+  if (fieldId && !field) return res.status(400).json({ error: "Choose a field that belongs to your account" });
+  const crop = typeof field?.crop === "string" && field.crop.trim() ? field.crop.trim() : suppliedCrop;
+  if (!crop || crop.length > 50) return res.status(400).json({ error: "Enter a crop label (50 characters maximum)" });
+  const symptoms = typeof req.body?.symptoms === "string" ? req.body.symptoms.trim() : "";
+  if (symptoms.length > 500) return res.status(400).json({ error: "Symptom notes must be 500 characters or fewer" });
+  const item = { id: crypto.randomUUID(), userId: req.user.id, fileName: req.file.originalname.slice(0, 200), mimeType: req.file.mimetype, bytes: req.file.size, crop, fieldId: field?.id || null, fieldName: field?.name || null, symptoms, status: "pending-model-analysis", createdAt: new Date().toISOString() };
   await updateStore((data) => ({ ...data, uploads: [item, ...data.uploads].slice(0, 50) }));
   res.status(202).json({ upload: item, message: "Image received. This prototype stores the screening request; attach a trained disease-vision model before using it for diagnosis or treatment decisions." });
 });
