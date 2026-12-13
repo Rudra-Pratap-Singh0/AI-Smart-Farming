@@ -368,6 +368,39 @@ app.get("/api/fields/:fieldId/harvest-feedback", requireAuth, async (req, res) =
   res.json(harvestFeedbackSummary(field, feedback, store));
 });
 
+app.get("/api/fields/:fieldId/yield-history", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!field) return res.status(404).json({ error: "Field not found" });
+  const plans = store.profitabilityPlans || [];
+  const records = (store.harvestFeedback || [])
+    .filter((item) => item.userId === req.user.id && item.fieldId === field.id)
+    .sort((a, b) => a.season - b.season)
+    .map((item) => {
+      const marketableKg = Math.max(0, item.harvestedQuantityKg - (item.rejectedKg || 0));
+      const plan = plans.find((entry) => entry.userId === req.user.id && entry.fieldId === field.id && entry.season === item.season);
+      return {
+        season: item.season,
+        harvestedOn: item.harvestedOn,
+        harvestedQuantityKg: item.harvestedQuantityKg,
+        rejectedKg: item.rejectedKg || 0,
+        marketableYieldKgPerAcre: Number((marketableKg / Number(field.area)).toFixed(2)),
+        marketableYieldTonsPerAcre: Number((marketableKg / Number(field.area) / 1000).toFixed(2)),
+        plannedYieldKgPerAcre: plan?.planned?.yieldKgPerAcre ?? null,
+        qualityGrade: item.qualityGrade || "",
+        updatedAt: item.updatedAt
+      };
+    });
+  const yields = records.map((item) => item.marketableYieldTonsPerAcre);
+  const summary = yields.length ? {
+    seasons: yields.length,
+    minTonsPerAcre: Math.min(...yields),
+    maxTonsPerAcre: Math.max(...yields),
+    averageTonsPerAcre: Number((yields.reduce((sum, value) => sum + value, 0) / yields.length).toFixed(2))
+  } : null;
+  res.json({ field: { id: field.id, name: field.name, crop: field.crop, area: field.area }, summary, records, source: "Farmer-entered harvest feedback; not independently verified.", forecast: false });
+});
+
 app.put("/api/fields/:fieldId/harvest-feedback", requireAuth, async (req, res) => {
   const store = await readStore();
   const field = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);

@@ -11,6 +11,8 @@ export default function HarvestFeedback({ apiUrl }) {
   const [form, setForm] = useState(blank);
   const [feedback, setFeedback] = useState(null);
   const [profitability, setProfitability] = useState(null);
+  const [yieldHistory, setYieldHistory] = useState(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -33,6 +35,19 @@ export default function HarvestFeedback({ apiUrl }) {
     return () => { window.removeEventListener("farmer-auth-changed", sync); window.removeEventListener("storage", sync); window.removeEventListener("farm-fields-changed", loadFields); };
   }, [loadFields]);
   useEffect(() => { setForm(blank()); setFeedback(null); setProfitability(null); setError(""); }, [fieldId]);
+
+  const loadYieldHistory = useCallback(async () => {
+    if (!token || !fieldId) { setYieldHistory(null); return; }
+    setHistoryLoading(true);
+    try {
+      const response = await fetch(`${apiUrl}/api/fields/${fieldId}/yield-history`, { headers });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load observed yield history.");
+      setYieldHistory(data);
+    } catch (requestError) { setError(requestError.message || "Could not load observed yield history."); }
+    finally { setHistoryLoading(false); }
+  }, [apiUrl, fieldId, headers, token]);
+  useEffect(() => { loadYieldHistory(); }, [loadYieldHistory]);
 
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const loadSeason = async () => {
@@ -58,6 +73,7 @@ export default function HarvestFeedback({ apiUrl }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save harvest feedback.");
       setFeedback(data); setNotice("Harvest outcome saved. It is not automatically used to update recommendations or models.");
+      await loadYieldHistory();
       const planResponse = await fetch(apiUrl + "/api/fields/" + fieldId + "/profitability?season=" + form.season, { headers });
       if (planResponse.ok) { const plans = await planResponse.json(); setProfitability(plans[0] || null); }
     } catch (requestError) { setError(requestError.message || "Could not save harvest feedback."); }
@@ -77,6 +93,7 @@ export default function HarvestFeedback({ apiUrl }) {
       {!fields.length && <p className="empty">Save a farm field before recording harvest feedback.</p>}
       <button type="submit" disabled={saving || !fieldId}>{saving ? "Saving…" : "Save harvest outcome"}</button>
     </form>
+    <article className="panel yield-history-card"><div><p className="eyebrow">FR-35 · OBSERVED OUTCOMES</p><h3>{field?.name || "Selected field"} yield history</h3><p>This is a summary of saved harvest results, not a future-yield prediction.</p></div>{historyLoading ? <p>Loading recorded outcomes…</p> : yieldHistory?.summary ? <><div className="yield-history-summary"><span><small>Seasons recorded</small><b>{yieldHistory.summary.seasons}</b></span><span><small>Observed low</small><b>{yieldHistory.summary.minTonsPerAcre} t/acre</b></span><span><small>Observed average</small><b>{yieldHistory.summary.averageTonsPerAcre} t/acre</b></span><span><small>Observed high</small><b>{yieldHistory.summary.maxTonsPerAcre} t/acre</b></span></div><div className="yield-history-list">{yieldHistory.records.map((record) => <div key={record.season}><b>{record.season}</b><span>{record.marketableYieldTonsPerAcre} t/acre net · {record.harvestedQuantityKg.toLocaleString()} kg harvested</span><small>{record.qualityGrade || "No grade"}{record.plannedYieldKgPerAcre == null ? " · no planned yield" : ` · planned ${record.plannedYieldKgPerAcre} kg/acre`}</small></div>)}</div><small className="yield-history-source">{yieldHistory.source} Values use this field's current area; changing field area can change the per-acre comparison.</small></> : <div className="empty">{fieldId ? "No harvest outcomes recorded for this field yet. Save one or more seasons to build an observed range." : "Select a field to view its recorded outcomes."}</div>}</article>
     {feedback && <article className="panel harvest-comparison"><div><p className="eyebrow">{field?.name || feedback.field.name} · {feedback.field.crop} · {feedback.season}</p><h3>Plan compared with actual</h3></div><div className="feedback-metrics"><section><small>Planned yield</small><b>{feedback.comparison.plannedYieldKg == null ? "Not recorded" : feedback.comparison.plannedYieldKg.toLocaleString() + " kg"}</b></section><section><small>Actual harvest</small><b>{feedback.comparison.actualYieldKg.toLocaleString()} kg</b></section><section><small>Yield difference</small><b>{difference(feedback.comparison.yieldDifferenceKg, " kg")}{feedback.comparison.yieldDifferencePercent == null ? "" : " (" + difference(feedback.comparison.yieldDifferencePercent, "%") + ")"}</b></section><section><small>Planned cost</small><b>{money(feedback.comparison.plannedCost)}</b></section><section><small>Actual cost entered</small><b>{money(feedback.comparison.actualCost)}</b></section><section><small>Cost difference</small><b>{difference(feedback.comparison.costDifference, "")}{feedback.comparison.costDifferencePercent == null ? "" : " (" + difference(feedback.comparison.costDifferencePercent, "%") + ")"}</b></section></div><div className="feedback-quality"><b>Recorded quality</b><span>Grade: {feedback.qualityGrade || "Not entered"}</span><span>Moisture: {feedback.moisturePercent == null ? "Not entered" : feedback.moisturePercent + "%"}</span><span>Rejected: {feedback.rejectedKg == null ? "Not entered" : feedback.rejectedKg + " kg"}</span>{feedback.notes && <p>{feedback.notes}</p>}</div><small>{feedback.provenance} Updated {new Date(feedback.updatedAt).toLocaleString()}. Feedback is not used to automatically train or change recommendations.</small></article>}
     {!feedback && profitability && <p className="feedback-plan-note">A saved profitability plan exists for this season. Enter and save the actual harvest above to compare it.</p>}
     {notice && <p className="feedback-notice" role="status">{notice}</p>}{error && <p className="feedback-error" role="alert">{error}</p>}

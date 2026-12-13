@@ -42,6 +42,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - QR-linked harvest lots with per-field buyer consent, public read-only records, and revocable sharing links
 - Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, and revocation
 - Field-season harvest feedback with yield/quality entries and comparison against recorded planned yield and costs
+- Season-wise observed marketable yield history and range by field, clearly separated from yield prediction
 - Authenticated leaf image intake for JPG, PNG, and WEBP files up to 5 MB
 - Farmer-managed field sensors with per-device keys and timestamped moisture, temperature, humidity, and pH readings
 - Farmer field coordinate maps with optional boundary polygons
