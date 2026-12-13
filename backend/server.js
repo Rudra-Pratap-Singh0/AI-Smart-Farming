@@ -879,13 +879,13 @@ app.delete("/api/collaborations/:collaborationId", requireAuth, async (req, res)
   res.status(204).end();
 });
 
+const taskTypes = ["Irrigation", "Fertilizer", "Spray", "Sowing", "Harvest"];
 app.get("/api/farm-tasks", requireAuth, async (req, res) => {
   const store = await readStore(); res.json((store.farmTasks || []).filter((task) => task.userId === req.user.id));
 });
 app.post("/api/farm-tasks", requireAuth, async (req, res) => {
   const { title, type = "Irrigation", due = "" } = req.body || {};
   const cleanTitle = typeof title === "string" ? title.trim() : "";
-  const taskTypes = ["Irrigation", "Fertilizer", "Spray", "Sowing", "Harvest"];
   const validDue = typeof due === "string" && (!due || (/^\d{4}-\d{2}-\d{2}$/.test(due) && !Number.isNaN(Date.parse(`${due}T00:00:00Z`)) && new Date(`${due}T00:00:00Z`).toISOString().slice(0, 10) === due));
   if (!cleanTitle) return res.status(400).json({ error: "Task title is required" });
   if (cleanTitle.length > 120) return res.status(400).json({ error: "Task title must be 120 characters or fewer" });
@@ -898,15 +898,35 @@ app.post("/api/farm-tasks", requireAuth, async (req, res) => {
   await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])] })); res.status(201).json(task);
 });
 app.patch("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
-  if (typeof req.body?.done !== "boolean") return res.status(400).json({ error: "Task done status must be true or false" });
+  const { baseRevision, ...requestedChanges } = req.body || {};
+  const changes = {};
+  if (requestedChanges.done !== undefined) {
+    if (typeof requestedChanges.done !== "boolean") return res.status(400).json({ error: "Task done status must be true or false" });
+    changes.done = requestedChanges.done;
+  }
+  if (requestedChanges.title !== undefined) {
+    const title = typeof requestedChanges.title === "string" ? requestedChanges.title.trim() : "";
+    if (!title || title.length > 120) return res.status(400).json({ error: "Task title must contain 1 to 120 characters" });
+    changes.title = title;
+  }
+  if (requestedChanges.type !== undefined) {
+    if (!taskTypes.includes(requestedChanges.type)) return res.status(400).json({ error: "Choose a valid task type" });
+    changes.type = requestedChanges.type;
+  }
+  if (requestedChanges.due !== undefined) {
+    const due = requestedChanges.due || "";
+    if (due && !validDateOnly(due, true)) return res.status(400).json({ error: "Task due date must be a valid calendar date" });
+    changes.due = due;
+  }
+  if (!Object.keys(changes).length) return res.status(400).json({ error: "Provide at least one task change" });
   let changed; let conflictTask; await updateStore((data) => {
     const farmTasks = (data.farmTasks || []).map((task) => {
       if (task.id !== req.params.taskId || task.userId !== req.user.id) return task;
-      if (req.body.baseRevision !== undefined && Number(req.body.baseRevision) !== Number(task.revision || 0)) { conflictTask = task; return task; }
-      changed = { ...task, done: req.body.done, revision: Number(task.revision || 0) + 1, updatedAt: new Date().toISOString() };
+      if (baseRevision !== undefined && Number(baseRevision) !== Number(task.revision || 0)) { conflictTask = task; return task; }
+      changed = { ...task, ...changes, revision: Number(task.revision || 0) + 1, updatedAt: new Date().toISOString() };
       return changed;
     });
-    const notifications = changed && req.body.done ? (data.notifications || []).map((item) => item.userId === req.user.id && item.sourceTaskId === req.params.taskId ? { ...item, read: true } : item) : data.notifications || [];
+    const notifications = changed && changes.done === true ? (data.notifications || []).map((item) => item.userId === req.user.id && item.sourceTaskId === req.params.taskId ? { ...item, read: true } : item) : data.notifications || [];
     return { ...data, farmTasks, notifications };
   });
   if (conflictTask) return res.status(409).json({ error: "This task changed on the server. Review both versions before applying your update.", task: conflictTask });

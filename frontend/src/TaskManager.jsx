@@ -6,9 +6,9 @@ const withTaskMutations = (tasks, mutations) => {
   const result = tasks.map((task) => {
     const mutation = mutations.find((item) => item.taskId === task.id);
     if (!mutation) return task;
-    return { ...task, ...(mutation.kind === "update" ? { done: mutation.done } : {}), syncState: mutation.kind === "delete" && mutation.syncState === "pending" ? "delete-pending" : mutation.syncState, syncError: mutation.syncError, remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId };
+    return { ...task, ...(mutation.kind === "update" ? { done: mutation.done } : mutation.kind === "edit" ? mutation.changes : {}), syncState: mutation.kind === "delete" && mutation.syncState === "pending" ? "delete-pending" : mutation.syncState, syncError: mutation.syncError, remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId };
   });
-  for (const mutation of mutations) if (!result.some((task) => task.id === mutation.taskId) && mutation.snapshot) result.push({ ...mutation.snapshot, ...(mutation.kind === "update" ? { done: mutation.done } : {}), syncState: "needs-review", syncError: mutation.syncError || "Task is no longer available on the server.", remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId });
+  for (const mutation of mutations) if (!result.some((task) => task.id === mutation.taskId) && mutation.snapshot) result.push({ ...mutation.snapshot, ...(mutation.kind === "update" ? { done: mutation.done } : mutation.kind === "edit" ? mutation.changes : {}), syncState: "needs-review", syncError: mutation.syncError || "Task is no longer available on the server.", remoteTask: mutation.remoteTask, mutationKind: mutation.kind, taskMutationId: mutation.mutationId });
   return result;
 };
 
@@ -33,6 +33,7 @@ export default function TaskManager({ apiUrl }) {
   const [token, setToken] = useState(() => localStorage.getItem("farmer-token") || "");
   const [tasks, setTasks] = useState([]);
   const [form, setForm] = useState(emptyForm);
+  const [editingTaskId, setEditingTaskId] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -99,7 +100,7 @@ export default function TaskManager({ apiUrl }) {
       try {
         const response = mutation.kind === "delete"
           ? await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "DELETE", headers, body: JSON.stringify({ baseRevision: mutation.baseRevision }) })
-          : await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ done: mutation.done, baseRevision: mutation.baseRevision }) });
+          : await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ ...(mutation.kind === "update" ? { done: mutation.done } : mutation.changes), baseRevision: mutation.baseRevision }) });
         const data = response.status === 204 ? null : await response.json();
         if (response.ok) current = mutation.kind === "delete" ? current.filter((item) => item.id !== task.id) : current.map((item) => item.id === task.id ? data : item);
         else if (response.status === 409) remaining.push({ ...mutation, syncState: "needs-review", syncError: data.error || "This task changed on the server.", remoteTask: data.task });
@@ -203,9 +204,9 @@ export default function TaskManager({ apiUrl }) {
   const queueTaskMutation = (task, mutation, syncState = "pending", syncError = "", remoteTask = null) => {
     const queue = readOffline(token, "taskMutations", []);
     const existing = queue.find((item) => item.taskId === task.id);
-    const item = { mutationId: existing?.mutationId || crypto.randomUUID(), taskId: task.id, kind: mutation.kind, done: mutation.done, baseRevision: existing?.baseRevision ?? task.revision ?? 0, snapshot: existing?.snapshot || task, syncState, syncError, remoteTask };
+    const item = { mutationId: existing?.mutationId || crypto.randomUUID(), taskId: task.id, kind: mutation.kind, done: mutation.done, changes: mutation.changes, baseRevision: existing?.baseRevision ?? task.revision ?? 0, snapshot: existing?.snapshot || task, syncState, syncError, remoteTask };
     writeOffline(token, "taskMutations", [...queue.filter((entry) => entry.taskId !== task.id), item]);
-    setTasks((current) => current.map((entry) => entry.id === task.id ? { ...entry, ...(item.kind === "update" ? { done: item.done } : {}), syncState: item.kind === "delete" && syncState === "pending" ? "delete-pending" : syncState, syncError, remoteTask, mutationKind: item.kind, taskMutationId: item.mutationId } : entry));
+    setTasks((current) => current.map((entry) => entry.id === task.id ? { ...entry, ...(item.kind === "update" ? { done: item.done } : item.kind === "edit" ? item.changes : {}), syncState: item.kind === "delete" && syncState === "pending" ? "delete-pending" : syncState, syncError, remoteTask, mutationKind: item.kind, taskMutationId: item.mutationId } : entry));
   };
 
   const resolveTaskMutation = (task, keepLocal) => {
@@ -232,6 +233,43 @@ export default function TaskManager({ apiUrl }) {
     writeOffline(token, "taskMutations", readOffline(token, "taskMutations", []).filter((item) => item.mutationId !== task.taskMutationId));
     const saved = readOffline(token, "tasks", []).find((item) => item.id === task.id) || task;
     setTasks((current) => current.map((item) => item.id === task.id ? saved : item));
+  };
+
+  const startTaskEdit = (task) => {
+    setEditingTaskId(task.id);
+    setForm({ title: task.title, type: task.type, due: task.due || "" });
+    setError("");
+  };
+
+  const cancelTaskEdit = () => { setEditingTaskId(""); setForm(emptyForm); setError(""); };
+
+  const saveTaskEdit = async (event) => {
+    event.preventDefault();
+    if (!editingTaskId || saving) return;
+    const task = tasks.find((item) => item.id === editingTaskId);
+    if (!task) return cancelTaskEdit();
+    const changes = { title: form.title.trim(), type: form.type, due: form.due };
+    if (!changes.title) { setError("Task title is required."); return; }
+    const mutation = { kind: "edit", changes };
+    setError("");
+    const finishEditing = () => { setEditingTaskId(""); setForm(emptyForm); };
+    if (!navigator.onLine || !online) {
+      queueTaskMutation(task, mutation);
+      finishEditing(); setOnline(false); setError("Task edit saved on this device. It will sync when you reconnect."); return;
+    }
+    setSaving(true);
+    try {
+      const response = await fetch(`${apiUrl}/api/farm-tasks/${task.id}`, { method: "PATCH", headers, body: JSON.stringify({ ...changes, baseRevision: task.revision ?? 0 }) });
+      const data = await response.json();
+      if (response.status === 409) { queueTaskMutation(task, mutation, "needs-review", data.error, data.task); finishEditing(); setError("This task changed elsewhere. Review both versions before syncing."); return; }
+      if (!response.ok) throw new Error(data.error || "Could not update this task.");
+      setTasks((current) => current.map((item) => item.id === data.id ? data : item));
+      writeOffline(token, "tasks", readOffline(token, "tasks", []).map((item) => item.id === data.id ? data : item));
+      finishEditing();
+    } catch (requestError) {
+      if (requestError instanceof TypeError) { queueTaskMutation(task, mutation); finishEditing(); setOnline(false); setError("Connection lost. Task edit saved on this device and will sync later."); }
+      else setError(requestError.message || "Could not update this task.");
+    } finally { setSaving(false); }
   };
 
   const toggle = async (task) => {
@@ -275,19 +313,19 @@ export default function TaskManager({ apiUrl }) {
   return <section className="task-manager" id="tasks" aria-labelledby="task-manager-title">
     <div className="phase-heading"><p className="eyebrow">FARM TASK MANAGER</p><h2 id="task-manager-title">Turn crop plans into completed work.</h2><p>Add farm work and track what is done across the season.</p></div>
     <div className="task-manager-grid">
-      <article className="panel task-form"><p className="eyebrow">NEW TASK</p><form onSubmit={add}>
+      <article className="panel task-form"><p className="eyebrow">{editingTaskId ? "EDIT TASK" : "NEW TASK"}</p><form onSubmit={editingTaskId ? saveTaskEdit : add}>
         <label className="sr-only" htmlFor="farm-task-title">Task title</label>
         <input id="farm-task-title" required maxLength={120} placeholder="Task title" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
         <label className="sr-only" htmlFor="farm-task-type">Task type</label>
         <select id="farm-task-type" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}><option>Irrigation</option><option>Fertilizer</option><option>Spray</option><option>Sowing</option><option>Harvest</option></select>
         <label className="sr-only" htmlFor="farm-task-due">Due date</label>
         <input id="farm-task-due" type="date" value={form.due} onChange={(event) => setForm({ ...form, due: event.target.value })} />
-        <button type="submit" disabled={saving || !form.title.trim()}>{saving ? "Saving…" : online ? "Add task" : "Save offline"}</button>
+        <button type="submit" disabled={saving || !form.title.trim()}>{saving ? "Saving…" : editingTaskId ? (!online || !navigator.onLine ? "Save offline edit" : "Save changes") : online ? "Add task" : "Save offline"}</button>{editingTaskId && <button type="button" className="outline-button" onClick={cancelTaskEdit} disabled={saving}>Cancel edit</button>}
       </form></article>
       <article className="panel saved-tasks"><div className="card-title"><h3>Saved tasks</h3><span>{openTasks.length} open</span><button type="button" className="outline-button" disabled={!navigator.onLine || loading} onClick={load}>{loading ? "Syncing…" : "Refresh & sync"}</button></div>
         <p className="offline-status" role="status">{online ? "Online · changes sync with your farm" : "Offline · task changes stay on this device until synced"}</p>
         <div className="task-summary"><span><b>{overdueCount}</b> overdue</span><span><b>{upcomingCount}</b> due in 7 days</span></div>
-        {loading ? <p>Loading your tasks…</p> : tasks.length ? sortedTasks.map((task) => <div className="saved-task-row" key={task.id}><label className={task.done ? "done" : ""}><input type="checkbox" checked={task.done} disabled={Boolean(task.syncState)} onChange={() => toggle(task)} /><span><b>{task.title}</b><small>{task.type} · {task.due || "Not scheduled"}</small><small className={!task.done && dayNumber(task.due) !== null && dayNumber(task.due) < today ? "task-overdue" : "task-due-label"}>{task.done ? "Completed" : dueLabel(task.due, today)}</small>{task.syncState && <small className="offline-status">{task.syncState === "delete-pending" ? "Delete waiting to sync" : task.syncState === "needs-review" ? `Needs review: ${task.syncError}` : task.taskMutationId ? "Task change waiting to sync" : "Waiting to sync"}</small>}{task.taskMutationId && task.syncState === "needs-review" && <small className="offline-status">Server version: {task.remoteTask ? `${task.remoteTask.done ? "Completed" : "Open"} · ${task.remoteTask.title}` : "Task unavailable"}</small>}</span></label>{task.taskMutationId && task.syncState === "needs-review" ? <span><button type="button" onClick={() => resolveTaskMutation(task, false)}>Use server version</button>{task.remoteTask && <button type="button" onClick={() => resolveTaskMutation(task, true)}>{task.mutationKind === "delete" ? "Keep my delete" : "Keep my change"}</button>}</span> : task.syncState === "needs-review" ? <span><button type="button" onClick={() => retryTask(task)} disabled={!online}>Retry</button><button type="button" className="delete-task" onClick={() => discardTask(task)}>Discard</button></span> : task.syncState === "delete-pending" ? <button type="button" className="delete-task" onClick={() => cancelQueuedTaskMutation(task)}>Undo delete</button> : task.taskMutationId && task.syncState === "pending" ? <button type="button" className="outline-button" onClick={() => cancelQueuedTaskMutation(task)}>Cancel queued change</button> : task.clientMutationId && task.syncState ? <button type="button" className="delete-task" onClick={() => discardTask(task)}>Cancel queued task</button> : <button type="button" className="delete-task" disabled={Boolean(task.syncState)} onClick={() => remove(task)} aria-label={`Delete task: ${task.title}`}>Delete</button>}</div>) : <div className="empty">Create your first task for this season.</div>}
+        {loading ? <p>Loading your tasks…</p> : tasks.length ? sortedTasks.map((task) => <div className="saved-task-row" key={task.id}><label className={task.done ? "done" : ""}><input type="checkbox" checked={task.done} disabled={Boolean(task.syncState)} onChange={() => toggle(task)} /><span><b>{task.title}</b><small>{task.type} · {task.due || "Not scheduled"}</small><small className={!task.done && dayNumber(task.due) !== null && dayNumber(task.due) < today ? "task-overdue" : "task-due-label"}>{task.done ? "Completed" : dueLabel(task.due, today)}</small>{task.syncState && <small className="offline-status">{task.syncState === "delete-pending" ? "Delete waiting to sync" : task.syncState === "needs-review" ? `Needs review: ${task.syncError}` : task.taskMutationId ? "Task change waiting to sync" : "Waiting to sync"}</small>}{task.taskMutationId && task.syncState === "needs-review" && <small className="offline-status">Server version: {task.remoteTask ? `${task.remoteTask.done ? "Completed" : "Open"} · ${task.remoteTask.title} · ${task.remoteTask.type} · ${task.remoteTask.due || "No due date"}` : "Task unavailable"}</small>}</span></label>{task.taskMutationId && task.syncState === "needs-review" ? <span><button type="button" onClick={() => resolveTaskMutation(task, false)}>Use server version</button>{task.remoteTask && <button type="button" onClick={() => resolveTaskMutation(task, true)}>{task.mutationKind === "delete" ? "Keep my delete" : "Keep my change"}</button>}</span> : task.syncState === "needs-review" ? <span><button type="button" onClick={() => retryTask(task)} disabled={!online}>Retry</button><button type="button" className="delete-task" onClick={() => discardTask(task)}>Discard</button></span> : task.syncState === "delete-pending" ? <button type="button" className="delete-task" onClick={() => cancelQueuedTaskMutation(task)}>Undo delete</button> : task.taskMutationId && task.syncState === "pending" ? <button type="button" className="outline-button" onClick={() => cancelQueuedTaskMutation(task)}>Cancel queued change</button> : task.clientMutationId && task.syncState ? <button type="button" className="delete-task" onClick={() => discardTask(task)}>Cancel queued task</button> : <span><button type="button" className="outline-button" disabled={Boolean(task.syncState)} onClick={() => startTaskEdit(task)}>Edit</button><button type="button" className="delete-task" disabled={Boolean(task.syncState)} onClick={() => remove(task)} aria-label={`Delete task: ${task.title}`}>Delete</button></span>}</div>) : <div className="empty">Create your first task for this season.</div>}
       </article>
     </div>
     {error && <p className="task-error" role="alert">{error}</p>}
