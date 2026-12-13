@@ -1030,40 +1030,50 @@ app.post("/api/sensors", requireAuth, async (req, res) => {
 });
 
 app.post("/api/sensors/:sensorId/readings", requireSensor, async (req, res) => {
-  const source = req.body?.readings;
-  if (!source || typeof source !== "object" || Array.isArray(source)) return res.status(400).json({ error: "Provide a readings object" });
+  const isBatch = Array.isArray(req.body?.batch);
+  const inputs = isBatch ? req.body.batch : [req.body];
+  if (!inputs.length || inputs.length > 100) return res.status(400).json({ error: "Submit between 1 and 100 readings per request" });
   const ranges = { moisture: [0, 100], temperature: [-50, 65], humidity: [0, 100], ph: [0, 14] };
-  const entries = Object.entries(source);
-  if (!entries.length || entries.some(([key, value]) => !ranges[key] || typeof value !== "number" || !Number.isFinite(value) || value < ranges[key][0] || value > ranges[key][1])) {
-    return res.status(400).json({ error: "Readings must contain supported values: moisture (0–100%), temperature (-50–65°C), humidity (0–100%), or pH (0–14)" });
+  const prepared = [];
+  for (const input of inputs) {
+    const source = input?.readings;
+    if (!source || typeof source !== "object" || Array.isArray(source)) return res.status(400).json({ error: "Every item must provide a readings object" });
+    const entries = Object.entries(source);
+    if (!entries.length || entries.some(([key, value]) => !ranges[key] || typeof value !== "number" || !Number.isFinite(value) || value < ranges[key][0] || value > ranges[key][1])) {
+      return res.status(400).json({ error: "Readings must contain supported values: moisture (0–100%), temperature (-50–65°C), humidity (0–100%), or pH (0–14)" });
+    }
+    const readingId = input.readingId;
+    if ((isBatch && (typeof readingId !== "string" || !readingId.trim())) || (readingId !== undefined && (typeof readingId !== "string" || !readingId.trim() || readingId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(readingId)))) {
+      return res.status(400).json({ error: "readingId must be 1 to 128 letters, numbers, dots, underscores, colons, or hyphens; it is required for batch items" });
+    }
+    const recordedAt = input.recordedAt ? new Date(input.recordedAt) : new Date();
+    if (Number.isNaN(recordedAt.getTime())) return res.status(400).json({ error: "recordedAt must be a valid date and time" });
+    prepared.push({
+      id: crypto.randomUUID(), sensorId: req.sensor.id, userId: req.sensor.userId, fieldId: req.sensor.fieldId,
+      ...(readingId ? { readingId: readingId.trim() } : {}),
+      readings: Object.fromEntries(entries), recordedAt: recordedAt.toISOString(), receivedAt: new Date().toISOString()
+    });
   }
-  const suppliedTime = req.body?.recordedAt;
-  const recordedAt = suppliedTime ? new Date(suppliedTime) : new Date();
-  if (Number.isNaN(recordedAt.getTime())) return res.status(400).json({ error: "recordedAt must be a valid date and time" });
-  const readingId = req.body?.readingId;
-  if (readingId !== undefined && (typeof readingId !== "string" || !readingId.trim() || readingId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(readingId))) return res.status(400).json({ error: "readingId must be 1 to 128 letters, numbers, dots, underscores, colons, or hyphens" });
-  const reading = {
-    id: crypto.randomUUID(),
-    sensorId: req.sensor.id,
-    userId: req.sensor.userId,
-    fieldId: req.sensor.fieldId,
-    ...(readingId ? { readingId: readingId.trim() } : {}),
-    readings: Object.fromEntries(entries.map(([key, value]) => [key, Number(value)])),
-    recordedAt: recordedAt.toISOString(),
-    receivedAt: new Date().toISOString()
-  };
-  let duplicate;
+  const results = [];
+  const accepted = [];
   await updateStore((data) => {
-    duplicate = readingId && (data.sensorReadings || []).find((item) => item.sensorId === req.sensor.id && item.readingId === readingId.trim());
-    if (duplicate) return data;
+    const stored = data.sensorReadings || [];
+    for (const reading of prepared) {
+      const duplicate = reading.readingId && (stored.find((item) => item.sensorId === req.sensor.id && item.readingId === reading.readingId) || accepted.find((item) => item.readingId === reading.readingId));
+      if (duplicate) results.push({ reading: duplicate, duplicate: true });
+      else { accepted.push(reading); results.push({ reading, duplicate: false }); }
+    }
+    if (!accepted.length) return data;
     return {
       ...data,
-      sensors: (data.sensors || []).map((sensor) => sensor.id === req.sensor.id ? { ...sensor, lastSeenAt: reading.receivedAt } : sensor),
-      sensorReadings: [reading, ...(data.sensorReadings || [])].slice(0, 10000)
+      sensors: (data.sensors || []).map((sensor) => sensor.id === req.sensor.id ? { ...sensor, lastSeenAt: accepted[accepted.length - 1].receivedAt } : sensor),
+      sensorReadings: [...accepted.reverse(), ...stored].slice(0, 10000)
     };
   });
-  const saved = duplicate || reading;
-  res.status(duplicate ? 200 : 201).json({ id: saved.id, fieldId: saved.fieldId, readings: saved.readings, recordedAt: saved.recordedAt, ...(duplicate ? { duplicate: true } : {}) });
+  const formatResult = ({ reading, duplicate }) => ({ id: reading.id, readingId: reading.readingId || null, fieldId: reading.fieldId, readings: reading.readings, recordedAt: reading.recordedAt, duplicate });
+  if (isBatch) return res.status(accepted.length ? 201 : 200).json({ results: results.map(formatResult), accepted: accepted.length, duplicates: results.filter((item) => item.duplicate).length });
+  const result = formatResult(results[0]);
+  res.status(result.duplicate ? 200 : 201).json({ id: result.id, fieldId: result.fieldId, readings: result.readings, recordedAt: result.recordedAt, ...(result.duplicate ? { duplicate: true } : {}) });
 });
 
 app.get("/api/sensors/:sensorId/readings", requireAuth, async (req, res) => {
