@@ -43,7 +43,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, and revocation
 - Field-season harvest feedback with yield/quality entries and comparison against recorded planned yield and costs
 - Season-wise observed marketable yield history and range by field, clearly separated from yield prediction
-- Authenticated leaf-image intake with JPG/PNG/WEBP preview, 5 MB and supported-browser dimension checks, optional farmer-owned field and symptom context, paged metadata-only submission history with owner-only deletion, and explicit pending-model status; image bytes are not persisted and no diagnosis is generated
+- Authenticated leaf-image intake with JPG/PNG/WEBP preview, 5 MB and supported-browser dimension checks, optional farmer-owned field and symptom context, searchable paged metadata-only submission history with owner-only deletion, and explicit pending-model status; image bytes are not persisted and no diagnosis is generated
 - Farmer-managed field sensors with per-device keys and timestamped moisture, temperature, humidity, and pH readings
 - Farmer field coordinate maps with optional boundary polygons
 - Field-specific irrigation estimates using crop stage, field area, recent sensor readings, and forecast weather
