@@ -944,9 +944,51 @@ app.delete("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
   res.status(204).end();
 });
 
+const fieldStages = ["Planning", "Sowing", "Vegetative", "Flowering", "Harvest ready"];
 app.patch("/api/fields/:fieldId", requireAuth, async (req, res) => {
   const { baseUpdatedAt, baseRevision, ...changes } = req.body || {};
-  if (changes.sowingDate !== undefined && changes.sowingDate !== "" && !validDateOnly(changes.sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
+  const allowedChanges = new Set(["name", "area", "crop", "stage", "sowingDate", "latitude", "longitude", "boundaryPoints"]);
+  if (Object.keys(changes).some((key) => !allowedChanges.has(key)) || !Object.keys(changes).length) return res.status(400).json({ error: "Provide valid field details to update" });
+  const store = await readStore();
+  const original = (store.fields || []).find((item) => item.id === req.params.fieldId && item.userId === req.user.id);
+  if (!original) return res.status(404).json({ error: "Field not found" });
+  if (changes.name !== undefined) {
+    changes.name = typeof changes.name === "string" ? changes.name.trim() : "";
+    if (!changes.name || changes.name.length > 100) return res.status(400).json({ error: "Field name must contain 1 to 100 characters" });
+  }
+  if (changes.area !== undefined) {
+    if (!Number.isFinite(Number(changes.area)) || Number(changes.area) <= 0) return res.status(400).json({ error: "Field area must be a positive number" });
+    changes.area = Number(changes.area);
+  }
+  if (changes.crop !== undefined) {
+    changes.crop = typeof changes.crop === "string" ? changes.crop.trim() : "";
+    if (!changes.crop || changes.crop.length > 50) return res.status(400).json({ error: "Crop must contain 1 to 50 characters" });
+  }
+  if (changes.stage !== undefined && !fieldStages.includes(changes.stage)) return res.status(400).json({ error: "Choose a valid crop stage" });
+  if (changes.sowingDate !== undefined) {
+    if (changes.sowingDate && !validDateOnly(changes.sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
+    changes.sowingDate = changes.sowingDate || null;
+  }
+  const parseFieldCoordinate = (value, min, max) => value === undefined || value === null || value === "" ? null : Number.isFinite(Number(value)) && Number(value) >= min && Number(value) <= max ? Number(value) : NaN;
+  if (changes.latitude !== undefined || changes.longitude !== undefined) {
+    const latitude = parseFieldCoordinate(changes.latitude === undefined ? original.latitude : changes.latitude, -90, 90);
+    const longitude = parseFieldCoordinate(changes.longitude === undefined ? original.longitude : changes.longitude, -180, 180);
+    if (Number.isNaN(latitude) || Number.isNaN(longitude) || ((latitude === null) !== (longitude === null))) return res.status(400).json({ error: "Provide a valid latitude and longitude pair" });
+    changes.latitude = latitude; changes.longitude = longitude;
+  }
+  if (changes.boundaryPoints !== undefined) {
+    if (!Array.isArray(changes.boundaryPoints) || (changes.boundaryPoints.length !== 0 && (changes.boundaryPoints.length < 3 || changes.boundaryPoints.length > 50))) return res.status(400).json({ error: "A field boundary must contain 3 to 50 coordinate points" });
+    const points = changes.boundaryPoints.map((point) => ({ latitude: parseFieldCoordinate(point?.latitude, -90, 90), longitude: parseFieldCoordinate(point?.longitude, -180, 180) }));
+    if (points.some((point) => !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude))) return res.status(400).json({ error: "Every boundary point must have a valid latitude and longitude" });
+    if (points.length && new Set(points.map((point) => `${point.latitude},${point.longitude}`)).size < 3) return res.status(400).json({ error: "A field boundary must have at least 3 distinct points" });
+    changes.boundaryPoints = points;
+    const latitude = changes.latitude === undefined ? original.latitude : changes.latitude;
+    const longitude = changes.longitude === undefined ? original.longitude : changes.longitude;
+    if (points.length && latitude === null && longitude === null) {
+      changes.latitude = points.reduce((sum, point) => sum + point.latitude, 0) / points.length;
+      changes.longitude = points.reduce((sum, point) => sum + point.longitude, 0) / points.length;
+    }
+  }
   let changed;
   let conflictField;
   await updateStore((data) => ({ ...data, fields: (data.fields || []).map((field) => {
@@ -955,7 +997,7 @@ app.patch("/api/fields/:fieldId", requireAuth, async (req, res) => {
     changed = { ...field, ...changes, id: field.id, userId: field.userId, revision: Number(field.revision || 0) + 1, updatedAt: new Date().toISOString() };
     return changed;
   }) }));
-  if (conflictField) return res.status(409).json({ error: "This field changed on the server after your offline edit. Review both versions before syncing.", field: conflictField });
+  if (conflictField) return res.status(409).json({ error: "This field changed on the server after your edit. Review both versions before syncing.", field: conflictField });
   if (!changed) return res.status(404).json({ error: "Field not found" });
   res.json(changed);
 });

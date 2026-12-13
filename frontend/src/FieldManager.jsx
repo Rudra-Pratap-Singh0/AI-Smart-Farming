@@ -65,6 +65,7 @@ export default function FieldManager({ apiUrl }) {
   const [token, setToken] = useState(() => localStorage.getItem("farmer-token") || "");
   const [fields, setFields] = useState([]);
   const [form, setForm] = useState(blankField);
+  const [editingFieldId, setEditingFieldId] = useState("");
   const [message, setMessage] = useState("");
   const [online, setOnline] = useState(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
@@ -167,6 +168,14 @@ export default function FieldManager({ apiUrl }) {
     setMessage("Unsynced field draft discarded.");
   };
 
+  const startFieldEdit = (field) => {
+    setEditingFieldId(field.id);
+    setForm({ name: field.name, area: String(field.area), crop: field.crop || "Maize", stage: field.stage || "Planning", sowingDate: field.sowingDate || "", latitude: field.latitude ?? "", longitude: field.longitude ?? "", boundaryText: (field.boundaryPoints || []).map((point) => `${point.latitude}, ${point.longitude}`).join("\n") });
+    setMessage("");
+  };
+
+  const cancelFieldEdit = () => { setEditingFieldId(""); setForm(blankField); setMessage(""); };
+
   const addField = async (event) => {
     event.preventDefault();
     if (savingField) return;
@@ -189,6 +198,34 @@ export default function FieldManager({ apiUrl }) {
     if ((form.latitude === "") !== (form.longitude === "")) { setMessage("Enter both latitude and longitude, or leave both blank."); return; }
     const { boundaryText, ...formValues } = form;
     const fieldInput = { ...formValues, area: Number(form.area), sowingDate: form.sowingDate || "", latitude: form.latitude === "" ? null : Number(form.latitude), longitude: form.longitude === "" ? null : Number(form.longitude), boundaryPoints };
+    if (editingFieldId) {
+      const original = fields.find((field) => field.id === editingFieldId);
+      if (!original) { setMessage("This field is no longer available to edit."); return; }
+      if (!navigator.onLine || !online) {
+        queueFieldUpdate(original, fieldInput);
+        setEditingFieldId(""); setForm(blankField); setOnline(false);
+        setMessage("Field details saved on this device. They will sync when you reconnect.");
+        return;
+      }
+      setSavingField(true);
+      try {
+        const response = await fetch(`${apiUrl}/api/fields/${original.id}`, { method: "PATCH", headers, body: JSON.stringify({ ...fieldInput, baseRevision: original.revision ?? 0 }) });
+        const data = await response.json();
+        if (response.status === 409) {
+          queueFieldUpdate(original, fieldInput, "needs-review", data.error, data.field);
+          setEditingFieldId(""); setForm(blankField); setMessage("This field changed elsewhere. Review both versions before syncing.");
+          return;
+        }
+        if (!response.ok) { setMessage(data.error || "Could not update this field."); return; }
+        setFields((current) => { const updated = current.map((item) => item.id === data.id ? data : item); const cached = readOffline(token, "fields", []).map((item) => item.id === data.id ? data : item); writeOffline(token, "fields", cached); return updated; });
+        window.dispatchEvent(new Event("farm-fields-changed"));
+        setEditingFieldId(""); setForm(blankField); setMessage("Field details updated.");
+      } catch (error) {
+        if (error instanceof TypeError) { queueFieldUpdate(original, fieldInput); setEditingFieldId(""); setForm(blankField); setOnline(false); setMessage("Connection lost. Field details saved on this device and will sync later."); }
+        else setMessage(error.message || "Could not update this field.");
+      } finally { setSavingField(false); }
+      return;
+    }
     const clientMutationId = crypto.randomUUID();
     if (!navigator.onLine || !online) { queueFieldCreation(fieldInput, clientMutationId); setOnline(false); return; }
     setSavingField(true);
@@ -278,16 +315,16 @@ export default function FieldManager({ apiUrl }) {
     <article className="panel field-map-card"><div className="card-title"><div><h3>Farm field map</h3><small>GPS coordinate view</small></div></div><CoordinateMap fields={fields} /></article>
     <div className="fields-manager-grid">
       <article className="panel my-fields"><div className="card-title"><h3>My fields</h3><span>{fields.length} saved</span></div>
-        {fields.length ? fields.map((field) => <div className="managed-field" key={field.id}><span>⌖</span><div><b>{field.name}</b><small>{field.area} acres · {field.crop}</small>{field.latitude !== null && field.latitude !== undefined && <small>{field.latitude}, {field.longitude} · {field.boundaryPoints?.length || 0} boundary points</small>}<label className="field-sowing-date">Sowing date<input type="date" disabled={syncing || field.offlineSyncState === "needs-review" || Boolean(field.offlineCreateState)} value={field.sowingDate || ""} max={todayDate()} onChange={(event) => updateField(field, { sowingDate: event.target.value })} /></label>{field.offlineCreateState && <div className="field-sync-review"><small role="status">{field.offlineCreateState === "needs-review" ? `Field draft needs review: ${field.offlineCreateError}` : "New field waiting to sync"}</small>{field.offlineCreateState === "needs-review" && <div><button type="button" className="outline-button" onClick={() => retryFieldCreation(field)} disabled={!navigator.onLine || syncing}>Retry</button><button type="button" className="outline-button" onClick={() => discardFieldCreation(field)}>Discard draft</button></div>}</div>}{field.offlineSyncState && <div className="field-sync-review"><small role="status">{field.offlineSyncState === "needs-review" ? `Needs review: ${field.offlineSyncError}` : "Waiting to sync this field edit"}</small>{field.offlineSyncState === "needs-review" && <><small>Server version: {field.offlineRemoteField ? `${field.offlineRemoteField.stage} · ${field.offlineRemoteField.sowingDate || "No sowing date"}` : "Field unavailable"}</small><div><button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, false)}>{field.offlineRemoteField ? "Use server version" : "Discard edit"}</button>{field.offlineRemoteField && <button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, true)}>Keep my edit</button>}</div></>}</div>}</div><select disabled={syncing || field.offlineSyncState === "needs-review" || Boolean(field.offlineCreateState)} value={field.stage} onChange={(event) => updateField(field, { stage: event.target.value })} aria-label={`Crop stage for ${field.name}`}><option>Planning</option><option>Sowing</option><option>Vegetative</option><option>Flowering</option><option>Harvest ready</option></select></div>) : <div className="empty">Add your first field to begin tracking its crop lifecycle.</div>}
+        {fields.length ? fields.map((field) => <div className="managed-field" key={field.id}><span>⌖</span><div><b>{field.name}</b><small>{field.area} acres · {field.crop}</small>{field.latitude !== null && field.latitude !== undefined && <small>{field.latitude}, {field.longitude} · {field.boundaryPoints?.length || 0} boundary points</small>}<label className="field-sowing-date">Sowing date<input type="date" disabled={syncing || field.offlineSyncState === "needs-review" || Boolean(field.offlineCreateState)} value={field.sowingDate || ""} max={todayDate()} onChange={(event) => updateField(field, { sowingDate: event.target.value })} /></label>{field.offlineCreateState && <div className="field-sync-review"><small role="status">{field.offlineCreateState === "needs-review" ? `Field draft needs review: ${field.offlineCreateError}` : "New field waiting to sync"}</small>{field.offlineCreateState === "needs-review" && <div><button type="button" className="outline-button" onClick={() => retryFieldCreation(field)} disabled={!navigator.onLine || syncing}>Retry</button><button type="button" className="outline-button" onClick={() => discardFieldCreation(field)}>Discard draft</button></div>}</div>}{field.offlineSyncState && <div className="field-sync-review"><small role="status">{field.offlineSyncState === "needs-review" ? `Needs review: ${field.offlineSyncError}` : "Waiting to sync this field edit"}</small>{field.offlineSyncState === "needs-review" && <><small>Server version: {field.offlineRemoteField ? `${field.offlineRemoteField.name} · ${field.offlineRemoteField.area} acres · ${field.offlineRemoteField.crop} · ${field.offlineRemoteField.stage} · ${field.offlineRemoteField.sowingDate || "No sowing date"}` : "Field unavailable"}</small><div><button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, false)}>{field.offlineRemoteField ? "Use server version" : "Discard edit"}</button>{field.offlineRemoteField && <button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, true)}>Keep my edit</button>}</div></>}</div>}</div><select disabled={syncing || field.offlineSyncState === "needs-review" || Boolean(field.offlineCreateState)} value={field.stage} onChange={(event) => updateField(field, { stage: event.target.value })} aria-label={`Crop stage for ${field.name}`}><option>Planning</option><option>Sowing</option><option>Vegetative</option><option>Flowering</option><option>Harvest ready</option></select><button type="button" className="outline-button field-edit-button" disabled={syncing || Boolean(field.offlineSyncState) || Boolean(field.offlineCreateState)} onClick={() => startFieldEdit(field)}>Edit</button></div>) : <div className="empty">Add your first field to begin tracking its crop lifecycle.</div>}
       </article>
-      <article className="panel add-field"><p className="eyebrow">ADD FIELD</p><form onSubmit={addField}>
+      <article className="panel add-field"><p className="eyebrow">{editingFieldId ? "EDIT FIELD" : "ADD FIELD"}</p><form onSubmit={addField}>
         <input required maxLength={100} placeholder="Field name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
         <div><input required type="number" min="0.1" step="0.1" placeholder="Area (acres)" value={form.area} onChange={(event) => setForm({ ...form, area: event.target.value })} /><select value={form.crop} onChange={(event) => setForm({ ...form, crop: event.target.value })}><option>Maize</option><option>Rice</option><option>Cotton</option><option>Millet</option><option>Other</option></select></div>
         <label htmlFor="new-field-sowing-date">Sowing date · optional</label><input id="new-field-sowing-date" type="date" max={todayDate()} value={form.sowingDate} onChange={(event) => setForm({ ...form, sowingDate: event.target.value })} />
         <div><input type="number" min="-90" max="90" step="any" placeholder="Latitude (optional)" value={form.latitude} onChange={(event) => setForm({ ...form, latitude: event.target.value })} /><input type="number" min="-180" max="180" step="any" placeholder="Longitude (optional)" value={form.longitude} onChange={(event) => setForm({ ...form, longitude: event.target.value })} /></div>
         <label htmlFor="field-boundary">Boundary points <small>One `latitude, longitude` pair per line; at least 3 points</small></label>
         <textarea id="field-boundary" rows="4" placeholder={"26.8501, 80.9401\n26.8505, 80.9410\n26.8498, 80.9414"} value={form.boundaryText} onChange={(event) => setForm({ ...form, boundaryText: event.target.value })} />
-        <button type="submit" disabled={savingField}>{savingField ? "Saving…" : navigator.onLine && online ? "Save field" : "Save offline"}</button>
+        <button type="submit" disabled={savingField}>{savingField ? "Saving…" : editingFieldId ? (!navigator.onLine || !online ? "Save offline edit" : "Save changes") : navigator.onLine && online ? "Save field" : "Save offline"}</button>{editingFieldId && <button type="button" className="outline-button" onClick={cancelFieldEdit} disabled={savingField}>Cancel edit</button>}
       </form>{message && <small className="form-message" role="status">{message}</small>}</article>
     </div>
   </section>;
