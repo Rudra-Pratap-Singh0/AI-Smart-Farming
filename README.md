@@ -48,6 +48,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Farmer field coordinate maps with optional boundary polygons
 - Field-specific irrigation estimates using crop stage, field area, recent sensor readings, and forecast weather
 - Expandable explanations for crop selection, irrigation contributors, and disease-risk score thresholds
+- FR-33 disease-vision readiness gate covering dataset rights/labels, leakage-safe evaluation, confidence abstention, and release safeguards ([details](docs/disease-model-readiness.md)); image intake still does not diagnose disease
 - Field-linked soil-test history with NPK/pH trend charts
 - Soil-test CSV template download, row preview/validation, and batch import with duplicate detection
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
