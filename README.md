@@ -63,7 +63,7 @@ Before deploying, copy `backend/.env.example` to `backend/.env`, set a strong `J
 
 The current recommendation engine is deterministic demo logic. Replace it with a trained prediction service when field data is available.
 
-Sensor devices can submit readings to `POST /api/sensors/:sensorId/readings` using the one-time device key as a bearer token and a JSON body such as `{"readings":{"moisture":34,"temperature":26,"humidity":68,"ph":6.5}}`. Hardware-specific adapters and calibration still need to be configured and validated for the target devices.
+Sensor devices can submit readings to `POST /api/sensors/:sensorId/readings` using the one-time device key as a bearer token and a JSON body such as `{"readingId":"node-7-seq-1842","readings":{"moisture":34,"temperature":26,"humidity":68,"ph":6.5}}`. Reuse the same `readingId` when retrying a device event; the API returns the original result rather than storing a duplicate. Hardware-specific adapters and calibration still need to be configured and validated for the target devices.
 
 Field boundary coordinates can be entered in the field form as one `latitude, longitude` pair per line (3–50 points). The current map is a coordinate preview, not a street or satellite basemap.
 
