@@ -5,6 +5,10 @@ const blankField = { name: "", area: "", crop: "Maize", stage: "Planning", sowin
 const mapColors = ["#36a66b", "#e0a83a", "#538ce0", "#bd70bd", "#e07055", "#33a5a5"];
 const todayDate = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 const hasGeoPoint = (field) => field.latitude !== null && field.latitude !== undefined && field.longitude !== null && field.longitude !== undefined && Number.isFinite(Number(field.latitude)) && Number.isFinite(Number(field.longitude));
+const withQueuedFieldEdits = (fields, updates) => fields.map((field) => {
+  const update = updates.find((item) => item.fieldId === field.id);
+  return update ? { ...field, ...update.changes, offlineSyncState: update.syncState, offlineSyncError: update.syncError, offlineRemoteField: update.remoteField } : field;
+});
 
 function CoordinateMap({ fields }) {
   const mappableFields = fields.filter((field) => (field.boundaryPoints?.length >= 3) || hasGeoPoint(field));
@@ -59,6 +63,7 @@ export default function FieldManager({ apiUrl }) {
   const [form, setForm] = useState(blankField);
   const [message, setMessage] = useState("");
   const [online, setOnline] = useState(() => navigator.onLine);
+  const [syncing, setSyncing] = useState(false);
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 
   useEffect(() => {
@@ -75,20 +80,45 @@ export default function FieldManager({ apiUrl }) {
     if (!token) { setFields([]); return; }
     if (!navigator.onLine) {
       setOnline(false);
-      setFields(readOffline(token, "fields", []));
-      setMessage("Offline · showing the last saved field snapshot. Field edits need a connection.");
+      setFields(withQueuedFieldEdits(readOffline(token, "fields", []), readOffline(token, "pendingFieldUpdates", [])));
+      setMessage("Offline · showing saved fields. Crop-stage and sowing-date edits will sync when you reconnect.");
       return;
     }
     try {
       const response = await fetch(`${apiUrl}/api/fields`, { headers });
-      if (response.ok) { const data = await response.json(); setFields(data); writeOffline(token, "fields", data); setOnline(true); setMessage(""); }
-      else setMessage("Could not load your farm fields.");
-    } catch { setOnline(false); setFields(readOffline(token, "fields", [])); setMessage("Connection unavailable · showing the last saved field snapshot."); }
+      if (!response.ok) { setMessage("Could not load your farm fields."); return; }
+      let serverFields = await response.json();
+      const queue = readOffline(token, "pendingFieldUpdates", []);
+      const remaining = [];
+      const synced = [];
+      setSyncing(queue.some((item) => item.syncState !== "needs-review"));
+      for (const update of queue) {
+        if (update.syncState === "needs-review") { remaining.push(update); continue; }
+        if (!serverFields.some((field) => field.id === update.fieldId)) {
+          remaining.push({ ...update, syncState: "needs-review", syncError: "This field is no longer available on the server." });
+          continue;
+        }
+        try {
+          const updateResponse = await fetch(`${apiUrl}/api/fields/${update.fieldId}`, { method: "PATCH", headers, body: JSON.stringify({ ...update.changes, baseUpdatedAt: update.baseUpdatedAt, baseRevision: update.baseRevision }) });
+          const data = await updateResponse.json();
+          if (updateResponse.ok) { synced.push(data); serverFields = serverFields.map((field) => field.id === data.id ? data : field); }
+          else if (updateResponse.status === 409) remaining.push({ ...update, syncState: "needs-review", syncError: data.error || "The field changed on the server.", remoteField: data.field });
+          else if (updateResponse.status >= 400 && updateResponse.status < 500 && updateResponse.status !== 401 && updateResponse.status !== 429) remaining.push({ ...update, syncState: "needs-review", syncError: data.error || "The server rejected this edit." });
+          else remaining.push(update);
+        } catch { remaining.push(update); }
+      }
+      writeOffline(token, "pendingFieldUpdates", remaining);
+      writeOffline(token, "fields", serverFields);
+      setFields(withQueuedFieldEdits(serverFields, remaining));
+      setOnline(true);
+      setMessage(remaining.some((item) => item.syncState === "needs-review") ? "Some field edits need your review before they can sync." : synced.length ? `${synced.length} offline field edit${synced.length === 1 ? "" : "s"} synced.` : "");
+    } catch { setOnline(false); setFields(withQueuedFieldEdits(readOffline(token, "fields", []), readOffline(token, "pendingFieldUpdates", []))); setMessage("Connection unavailable · showing the last saved field snapshot and queued edits."); }
+    finally { setSyncing(false); }
   };
   useEffect(() => { load(); }, [token]);
   useEffect(() => {
     const wentOnline = () => { setOnline(true); load(); };
-    const wentOffline = () => { setOnline(false); setFields(readOffline(token, "fields", [])); setMessage("Offline · showing the last saved field snapshot. Field edits need a connection."); };
+    const wentOffline = () => { setOnline(false); setFields(withQueuedFieldEdits(readOffline(token, "fields", []), readOffline(token, "pendingFieldUpdates", []))); setMessage("Offline · showing saved fields. Crop-stage and sowing-date edits will sync when you reconnect."); };
     window.addEventListener("online", wentOnline); window.addEventListener("offline", wentOffline);
     return () => { window.removeEventListener("online", wentOnline); window.removeEventListener("offline", wentOffline); };
   }, [token]);
@@ -116,30 +146,85 @@ export default function FieldManager({ apiUrl }) {
     const response = await fetch(`${apiUrl}/api/fields`, { method: "POST", headers, body: JSON.stringify({ ...fieldInput, boundaryPoints }) });
     const data = await response.json();
     if (!response.ok) return setMessage(data.error);
-    setFields((previous) => { const updated = [data, ...previous]; writeOffline(token, "fields", updated); return updated; });
+    setFields((previous) => { const updated = [data, ...previous]; const cached = readOffline(token, "fields", []).filter((item) => item.id !== data.id); writeOffline(token, "fields", [data, ...cached]); return updated; });
     window.dispatchEvent(new Event("farm-fields-changed"));
     setForm(blankField);
     setMessage("Field and coordinates saved to your farm profile.");
   };
 
+  const queueFieldUpdate = (field, changes, syncState = "pending", syncError = "", remoteField = null) => {
+    const queue = readOffline(token, "pendingFieldUpdates", []);
+    const existing = queue.find((item) => item.fieldId === field.id);
+    const update = { fieldId: field.id, baseUpdatedAt: existing?.baseUpdatedAt || field.updatedAt || field.createdAt, baseRevision: existing?.baseRevision ?? field.revision ?? 0, changes: { ...(existing?.changes || {}), ...changes }, syncState, syncError, remoteField };
+    writeOffline(token, "pendingFieldUpdates", [...queue.filter((item) => item.fieldId !== field.id), update]);
+    setFields((current) => current.map((item) => item.id === field.id ? { ...item, ...changes, offlineSyncState: syncState, offlineSyncError: syncError, offlineRemoteField: remoteField } : item));
+    return update;
+  };
+
   const updateField = async (field, changes) => {
-    if (!navigator.onLine) { setMessage("Reconnect before changing field records."); return; }
-    const response = await fetch(`${apiUrl}/api/fields/${field.id}`, { method: "PATCH", headers, body: JSON.stringify(changes) });
-    if (response.ok) {
-      const changed = await response.json();
-      setFields((previous) => { const updated = previous.map((item) => item.id === changed.id ? changed : item); writeOffline(token, "fields", updated); return updated; });
-      window.dispatchEvent(new Event("farm-fields-changed"));
+    if (!navigator.onLine) {
+      queueFieldUpdate(field, changes);
+      setOnline(false);
+      setMessage("Field edit saved on this device. It will sync when you reconnect.");
+      return;
     }
+    try {
+      const response = await fetch(`${apiUrl}/api/fields/${field.id}`, { method: "PATCH", headers, body: JSON.stringify({ ...changes, baseUpdatedAt: field.updatedAt || field.createdAt, baseRevision: field.revision ?? 0 }) });
+      const data = await response.json();
+      if (response.status === 409) {
+        queueFieldUpdate(field, changes, "needs-review", data.error, data.field);
+        setMessage("This field changed elsewhere. Choose which version to keep before syncing.");
+        return;
+      }
+      if (!response.ok) { setMessage(data.error || "Could not update this field."); return; }
+      setFields((previous) => { const updated = previous.map((item) => item.id === data.id ? data : item); const cached = readOffline(token, "fields", []).map((item) => item.id === data.id ? data : item); writeOffline(token, "fields", cached); return updated; });
+      window.dispatchEvent(new Event("farm-fields-changed"));
+      setMessage("");
+    } catch {
+      queueFieldUpdate(field, changes);
+      setOnline(false);
+      setMessage("Connection lost. Field edit saved on this device and will sync later.");
+    }
+  };
+
+  const resolveFieldUpdate = (field, keepLocal) => {
+    const queue = readOffline(token, "pendingFieldUpdates", []);
+    const update = queue.find((item) => item.fieldId === field.id);
+    if (!update) return;
+    if (keepLocal) {
+      const base = field.offlineRemoteField;
+      const next = queue.map((item) => item.fieldId === field.id ? { ...item, baseUpdatedAt: base?.updatedAt || base?.createdAt || item.baseUpdatedAt, baseRevision: base?.revision ?? item.baseRevision ?? 0, syncState: "pending", syncError: "", remoteField: null } : item);
+      writeOffline(token, "pendingFieldUpdates", next);
+      setFields((current) => current.map((item) => item.id === field.id ? { ...item, offlineSyncState: "pending", offlineSyncError: "", offlineRemoteField: null } : item));
+      setMessage(navigator.onLine ? "Your version is queued to sync." : "Your version is saved on this device and will sync when you reconnect.");
+      if (navigator.onLine) load();
+      return;
+    }
+    const remaining = queue.filter((item) => item.fieldId !== field.id);
+    writeOffline(token, "pendingFieldUpdates", remaining);
+    const savedField = field.offlineRemoteField || readOffline(token, "fields", []).find((item) => item.id === field.id);
+    if (savedField) {
+      setFields((current) => {
+        const updated = current.map((item) => item.id === field.id ? savedField : item);
+        const cached = readOffline(token, "fields", []).map((item) => item.id === field.id ? savedField : item);
+        writeOffline(token, "fields", cached);
+        return updated;
+      });
+    } else {
+      setFields((current) => current.filter((item) => item.id !== field.id));
+      writeOffline(token, "fields", readOffline(token, "fields", []).filter((item) => item.id !== field.id));
+    }
+    setMessage(field.offlineRemoteField ? "Server version restored on this device." : savedField ? "Rejected edit discarded; saved version restored." : "Rejected local edit discarded because the server no longer has this field.");
   };
 
   if (!token) return <section className="field-manager" id="fields"><p className="eyebrow">FARM & FIELD MANAGEMENT</p><h2>Sign in to save farm fields and locations.</h2></section>;
 
   return <section className="field-manager" id="fields">
-    <div className="phase-heading"><p className="eyebrow">FARM & FIELD MANAGEMENT · FR-31</p><h2>See your fields on a coordinate map.</h2><p>Save field locations and boundary points. The map shows a spatial preview and links field records to their coordinates.</p>{!online && <p className="offline-status" role="status">Offline · read only snapshot</p>}</div>
+    <div className="phase-heading"><p className="eyebrow">FARM & FIELD MANAGEMENT · FR-31</p><h2>See your fields on a coordinate map.</h2><p>Save field locations and boundary points. The map shows a spatial preview and links field records to their coordinates.</p><div className="field-connectivity"><p className="offline-status" role="status">{online ? "Online · field edits sync with your farm" : "Offline · saved edits stay on this device until synced"}</p><button type="button" className="outline-button" disabled={!online || syncing} onClick={load}>{syncing ? "Syncing…" : "Refresh & sync"}</button></div></div>
     <article className="panel field-map-card"><div className="card-title"><div><h3>Farm field map</h3><small>GPS coordinate view</small></div></div><CoordinateMap fields={fields} /></article>
     <div className="fields-manager-grid">
       <article className="panel my-fields"><div className="card-title"><h3>My fields</h3><span>{fields.length} saved</span></div>
-        {fields.length ? fields.map((field) => <div className="managed-field" key={field.id}><span>⌖</span><div><b>{field.name}</b><small>{field.area} acres · {field.crop}</small>{field.latitude !== null && field.latitude !== undefined && <small>{field.latitude}, {field.longitude} · {field.boundaryPoints?.length || 0} boundary points</small>}<label className="field-sowing-date">Sowing date<input type="date" disabled={!online} value={field.sowingDate || ""} max={todayDate()} onChange={(event) => updateField(field, { sowingDate: event.target.value })} /></label></div><select disabled={!online} value={field.stage} onChange={(event) => updateField(field, { stage: event.target.value })} aria-label={`Crop stage for ${field.name}`}><option>Planning</option><option>Sowing</option><option>Vegetative</option><option>Flowering</option><option>Harvest ready</option></select></div>) : <div className="empty">Add your first field to begin tracking its crop lifecycle.</div>}
+        {fields.length ? fields.map((field) => <div className="managed-field" key={field.id}><span>⌖</span><div><b>{field.name}</b><small>{field.area} acres · {field.crop}</small>{field.latitude !== null && field.latitude !== undefined && <small>{field.latitude}, {field.longitude} · {field.boundaryPoints?.length || 0} boundary points</small>}<label className="field-sowing-date">Sowing date<input type="date" disabled={syncing || field.offlineSyncState === "needs-review"} value={field.sowingDate || ""} max={todayDate()} onChange={(event) => updateField(field, { sowingDate: event.target.value })} /></label>{field.offlineSyncState && <div className="field-sync-review"><small role="status">{field.offlineSyncState === "needs-review" ? `Needs review: ${field.offlineSyncError}` : "Waiting to sync this field edit"}</small>{field.offlineSyncState === "needs-review" && <><small>Server version: {field.offlineRemoteField ? `${field.offlineRemoteField.stage} · ${field.offlineRemoteField.sowingDate || "No sowing date"}` : "Field unavailable"}</small><div><button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, false)}>{field.offlineRemoteField ? "Use server version" : "Discard edit"}</button>{field.offlineRemoteField && <button type="button" className="outline-button" onClick={() => resolveFieldUpdate(field, true)}>Keep my edit</button>}</div></>}</div>}</div><select disabled={syncing || field.offlineSyncState === "needs-review"} value={field.stage} onChange={(event) => updateField(field, { stage: event.target.value })} aria-label={`Crop stage for ${field.name}`}><option>Planning</option><option>Sowing</option><option>Vegetative</option><option>Flowering</option><option>Harvest ready</option></select></div>) : <div className="empty">Add your first field to begin tracking its crop lifecycle.</div>}
       </article>
       <article className="panel add-field"><p className="eyebrow">ADD FIELD</p><form onSubmit={addField}>
         <input required maxLength={100} placeholder="Field name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />

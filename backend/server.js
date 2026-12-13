@@ -582,7 +582,7 @@ app.post("/api/fields", requireAuth, async (req, res) => {
     }
   }
   if (sowingDate && !validDateOnly(sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
-  const field = { id: crypto.randomUUID(), userId: req.user.id, name, area: Number(area), crop: crop || "Not selected", stage, sowingDate: sowingDate || null, latitude, longitude, boundaryPoints, createdAt: new Date().toISOString() };
+  const field = { id: crypto.randomUUID(), userId: req.user.id, name, area: Number(area), crop: crop || "Not selected", stage, sowingDate: sowingDate || null, latitude, longitude, boundaryPoints, revision: 0, createdAt: new Date().toISOString() };
   await updateStore((data) => ({ ...data, fields: [field, ...(data.fields || [])] }));
   res.status(201).json(field);
 });
@@ -907,13 +907,17 @@ app.delete("/api/farm-tasks/:taskId", requireAuth, async (req, res) => {
 });
 
 app.patch("/api/fields/:fieldId", requireAuth, async (req, res) => {
-  if (req.body?.sowingDate !== undefined && req.body.sowingDate !== "" && !validDateOnly(req.body.sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
+  const { baseUpdatedAt, baseRevision, ...changes } = req.body || {};
+  if (changes.sowingDate !== undefined && changes.sowingDate !== "" && !validDateOnly(changes.sowingDate)) return res.status(400).json({ error: "Sowing date must be a valid date that is not in the future" });
   let changed;
+  let conflictField;
   await updateStore((data) => ({ ...data, fields: (data.fields || []).map((field) => {
     if (field.id !== req.params.fieldId || field.userId !== req.user.id) return field;
-    changed = { ...field, ...req.body, id: field.id, userId: field.userId, updatedAt: new Date().toISOString() };
+    if (baseRevision !== undefined ? Number(baseRevision) !== Number(field.revision || 0) : baseUpdatedAt !== undefined && baseUpdatedAt !== (field.updatedAt || field.createdAt)) { conflictField = field; return field; }
+    changed = { ...field, ...changes, id: field.id, userId: field.userId, revision: Number(field.revision || 0) + 1, updatedAt: new Date().toISOString() };
     return changed;
   }) }));
+  if (conflictField) return res.status(409).json({ error: "This field changed on the server after your offline edit. Review both versions before syncing.", field: conflictField });
   if (!changed) return res.status(404).json({ error: "Field not found" });
   res.json(changed);
 });
