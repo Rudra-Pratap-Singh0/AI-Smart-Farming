@@ -19,6 +19,7 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
   const [fieldId, setFieldId] = useState("");
   const [symptoms, setSymptoms] = useState("");
   const [screening, setScreening] = useState(null);
+  const [screeningHistory, setScreeningHistory] = useState([]);
   const imageSelectionId = useRef(0);
 
   const loadWeather = async () => {
@@ -44,6 +45,16 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
     }).catch(() => {});
     return () => { active = false; };
   }, [apiUrl, token]);
+  useEffect(() => {
+    if (!token) { setScreeningHistory([]); return; }
+    let active = true;
+    fetch(`${apiUrl}/api/disease-screening`, { headers: { Authorization: `Bearer ${token}` } }).then(async (response) => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (active) setScreeningHistory(Array.isArray(data) ? data : []);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [apiUrl, token]);
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview); }, [imagePreview]);
 
   const submitAuth = async (event) => {
@@ -57,7 +68,7 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
       setMessage(`Welcome, ${data.user.name}. Your farmer profile is active.`);
     } catch (error) { setMessage(error.message || "Could not complete authentication."); }
   };
-  const logout = () => { imageSelectionId.current += 1; setUser(null); setToken(""); setImage(null); setImagePreview(""); setImageDimensions(null); setImageChecking(false); setScreening(null); localStorage.removeItem("farmer-profile"); localStorage.removeItem("farmer-token"); window.dispatchEvent(new Event("farmer-auth-changed")); setMessage("Signed out from this device."); };
+  const logout = () => { imageSelectionId.current += 1; setUser(null); setToken(""); setImage(null); setImagePreview(""); setImageDimensions(null); setImageChecking(false); setScreening(null); setScreeningHistory([]); localStorage.removeItem("farmer-profile"); localStorage.removeItem("farmer-token"); window.dispatchEvent(new Event("farmer-auth-changed")); setMessage("Signed out from this device."); };
   const selectImage = async (event) => {
     const selectionId = ++imageSelectionId.current;
     const file = event.target.files?.[0] || null;
@@ -87,7 +98,9 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
     setScreening(null);
     try {
       const response = await fetch(`${apiUrl}/api/disease-screening`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
-      const data = await response.json(); setScreening(response.ok ? data : { error: data.error || "Could not submit the image for review." });
+      const data = await response.json();
+      if (response.ok && data.upload) setScreeningHistory((current) => [data.upload, ...current].slice(0, 50));
+      setScreening(response.ok ? data : { error: data.error || "Could not submit the image for review." });
     } catch { setScreening({ error: "Could not reach the server. Check your connection and try again." }); }
   };
 
@@ -96,7 +109,7 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
     <div className="phase-grid">
       <article className="panel auth-card"><p className="eyebrow">FARMER ACCOUNT</p>{user ? <><div className="profile-badge">{user.name.slice(0, 1).toUpperCase()}</div><h3>{user.name}</h3><p>{user.email}<br />{user.location}</p><button className="outline-button" onClick={logout}>Sign out</button></> : <><div className="auth-tabs"><button className={mode === "login" ? "selected" : ""} onClick={() => setMode("login")}>Sign in</button><button className={mode === "register" ? "selected" : ""} onClick={() => setMode("register")}>Create account</button></div><form onSubmit={submitAuth}>{mode === "register" && <input required placeholder="Full name" value={credentials.name} onChange={(event) => setCredentials({ ...credentials, name: event.target.value })} />}<input required type="email" placeholder="Email address" value={credentials.email} onChange={(event) => setCredentials({ ...credentials, email: event.target.value })} /><input required minLength="8" type="password" placeholder="Password (8+ characters)" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />{mode === "register" && <input placeholder="Farm location" value={credentials.location} onChange={(event) => setCredentials({ ...credentials, location: event.target.value })} />}<button>{mode === "login" ? "Sign in" : "Create farmer account"}</button></form></>}{message && <small className="form-message">{message}</small>}</article>
       <article className="panel weather-card"><div className="card-title"><div><p className="eyebrow">LIVE WEATHER</p><h3>{weather?.live ? "Farm weather" : "Weather fallback"}</h3></div><button className="refresh" onClick={loadWeather}>↻</button></div>{weather ? <><div className="weather-reading"><b>{Math.round(weather.current.temperature_2m)}°C</b><span>Temperature</span></div><div className="weather-details"><span>Humidity <b>{weather.current.relative_humidity_2m}%</b></span><span>Rain now <b>{weather.current.precipitation} mm</b></span><span>{weather.live ? "Live from Open-Meteo" : "Provider unavailable"}</span></div></> : <div className="empty">Loading current conditions…</div>}</article>
-      <article className="panel upload-card"><p className="eyebrow">LEAF IMAGE SCREENING · FR-29</p><h3>Send a crop image for review</h3><form onSubmit={uploadLeaf}><label>Crop<input list="leaf-crop-options" required maxLength={50} value={crop} onChange={(event) => setCrop(event.target.value)} /><datalist id="leaf-crop-options"><option>Maize</option><option>Rice</option><option>Cotton</option><option>Millet</option><option>Tomato</option><option>Wheat</option></datalist></label><label>Field · optional<select value={fieldId} onChange={(event) => { const selected = fields.find((field) => field.id === event.target.value); setFieldId(event.target.value); if (selected?.crop) setCrop(selected.crop); }}><option value="">Not linked to a field</option>{fields.map((field) => <option key={field.id} value={field.id}>{field.name} · {field.crop}</option>)}</select></label><label>What are you noticing? · optional<textarea rows="2" maxLength={500} value={symptoms} onChange={(event) => setSymptoms(event.target.value)} placeholder="Describe visible spots, curling, discoloration, or other symptoms" /></label><label className="file-input"><input accept="image/png,image/jpeg,image/webp" type="file" onChange={selectImage} /><span>{image ? image.name : "Choose JPG, PNG, or WEBP · max 5 MB"}</span></label>{imagePreview && <div className="leaf-image-preview"><img src={imagePreview} alt="Selected crop leaf preview" />{imageChecking && <small>Checking image dimensions…</small>}{imageDimensions && <small>{imageDimensions.width} × {imageDimensions.height} pixels</small>}</div>}{imageError && <small className="form-message error" role="alert">{imageError}</small>}<button disabled={!user || !image || imageChecking || Boolean(imageError)}>{user ? "Submit for review" : "Sign in to upload"}</button></form><small className="leaf-screening-note">This saves review metadata only; no image diagnosis or treatment recommendation is generated.</small>{screening && <small className={screening.error ? "form-message error" : "form-message"} role={screening.error ? "alert" : "status"}>{screening.error || screening.message}</small>}</article>
+      <article className="panel upload-card"><p className="eyebrow">LEAF IMAGE SCREENING · FR-29</p><h3>Send a crop image for review</h3><form onSubmit={uploadLeaf}><label>Crop<input list="leaf-crop-options" required maxLength={50} value={crop} onChange={(event) => setCrop(event.target.value)} /><datalist id="leaf-crop-options"><option>Maize</option><option>Rice</option><option>Cotton</option><option>Millet</option><option>Tomato</option><option>Wheat</option></datalist></label><label>Field · optional<select value={fieldId} onChange={(event) => { const selected = fields.find((field) => field.id === event.target.value); setFieldId(event.target.value); if (selected?.crop) setCrop(selected.crop); }}><option value="">Not linked to a field</option>{fields.map((field) => <option key={field.id} value={field.id}>{field.name} · {field.crop}</option>)}</select></label><label>What are you noticing? · optional<textarea rows="2" maxLength={500} value={symptoms} onChange={(event) => setSymptoms(event.target.value)} placeholder="Describe visible spots, curling, discoloration, or other symptoms" /></label><label className="file-input"><input accept="image/png,image/jpeg,image/webp" type="file" onChange={selectImage} /><span>{image ? image.name : "Choose JPG, PNG, or WEBP · max 5 MB"}</span></label>{imagePreview && <div className="leaf-image-preview"><img src={imagePreview} alt="Selected crop leaf preview" />{imageChecking && <small>Checking image dimensions…</small>}{imageDimensions && <small>{imageDimensions.width} × {imageDimensions.height} pixels</small>}</div>}{imageError && <small className="form-message error" role="alert">{imageError}</small>}<button disabled={!user || !image || imageChecking || Boolean(imageError)}>{user ? "Submit for review" : "Sign in to upload"}</button></form><small className="leaf-screening-note">This saves review metadata only; no image diagnosis or treatment recommendation is generated.</small>{screening && <small className={screening.error ? "form-message error" : "form-message"} role={screening.error ? "alert" : "status"}>{screening.error || screening.message}</small>}{user && <div className="screening-history"><h4>Recent submissions</h4>{screeningHistory.length ? <ul>{screeningHistory.slice(0, 5).map((item) => <li key={item.id}><span><b>{item.crop}</b>{item.fieldName && ` · ${item.fieldName}`}<small>{item.fileName} · {new Date(item.createdAt).toLocaleDateString()}</small></span><em>{item.status === "pending-model-analysis" ? "Awaiting model" : item.status}</em></li>)}</ul> : <small>No image submissions yet.</small>}</div>}</article>
     </div>
   </section>;
 }
