@@ -678,7 +678,17 @@ app.get("/api/fields/:fieldId/weather-alerts", requireAuth, async (req, res) => 
     });
     dryStart = -1;
   }
-  res.json({ field: { id: field.id, name: field.name, crop: field.crop }, source: weather.source, live: weather.live, alerts, thresholds: { heatC: 40, frostC: 2, heavyRainMmPerDay: 50, windKmh: 40, drySpellDays: 5 }, limitation: "Thresholds are illustrative watches, not official warnings. Forecasts can change; confirm conditions with local authorities and field observations." });
+  let notificationsCreated = 0;
+  if (weather.live && alerts.length) {
+    const existingKeys = new Set((store.notifications || []).filter((item) => item.userId === req.user.id).map((item) => item.sourceWeatherKey).filter(Boolean));
+    const created = alerts.filter((alert) => !existingKeys.has(`${field.id}:${alert.date}:${alert.hazard}`)).map((alert) => {
+      const sourceWeatherKey = `${field.id}:${alert.date}:${alert.hazard}`;
+      return { id: crypto.randomUUID(), userId: req.user.id, sourceWeatherKey, expiresAt: new Date(Date.parse(`${alert.date}T23:59:59Z`) + 86400000).toISOString(), level: "Warning", title: `${alert.hazard} watch · ${field.name}`, detail: `${alert.date}: ${alert.detail} Forecast threshold watch, not an official warning.`, read: false, createdAt: new Date().toISOString() };
+    });
+    notificationsCreated = created.length;
+    if (created.length) await updateStore((data) => ({ ...data, notifications: [...created, ...(data.notifications || [])] }));
+  }
+  res.json({ field: { id: field.id, name: field.name, crop: field.crop }, source: weather.source, live: weather.live, alerts, notificationsCreated, thresholds: { heatC: 40, frostC: 2, heavyRainMmPerDay: 50, windKmh: 40, drySpellDays: 5 }, limitation: "Thresholds are illustrative watches, not official warnings. Forecasts can change; confirm conditions with local authorities and field observations." });
 });
 
 const collaborationSections = ["fieldProfile", "soilTests", "sensorReadings", "postHarvestPlans", "profitabilityPlans", "tasks"];
@@ -989,7 +999,7 @@ app.get("/api/notifications", requireAuth, async (req, res) => {
   const created = [...system, ...taskReminders];
   if (created.length) await updateStore((data) => ({ ...data, notifications: [...created, ...(data.notifications || [])] }));
   const refreshed = created.length ? await readStore() : store;
-  res.json((refreshed.notifications || []).filter((item) => item.userId === req.user.id).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
+  res.json((refreshed.notifications || []).filter((item) => item.userId === req.user.id && (!item.expiresAt || Date.parse(item.expiresAt) >= Date.now())).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
 });
 
 app.patch("/api/notifications/:notificationId", requireAuth, async (req, res) => {

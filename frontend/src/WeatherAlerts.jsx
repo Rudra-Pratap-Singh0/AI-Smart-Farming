@@ -47,6 +47,7 @@ export default function WeatherAlerts({ apiUrl }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load weather watches.");
       setResult(data);
+      if (data.notificationsCreated > 0) window.dispatchEvent(new Event("farm-notifications-changed"));
     } catch (requestError) {
       setResult(null);
       setError(requestError.message || "Could not reach the farming service.");
@@ -65,6 +66,7 @@ export default function WeatherAlerts({ apiUrl }) {
       <div className="weather-alert-toolbar"><label htmlFor="weather-alert-field">Field</label><select id="weather-alert-field" value={fieldId} onChange={(event) => setFieldId(event.target.value)}>{fields.map((field) => <option key={field.id} value={field.id}>{field.name} · {field.crop}</option>)}</select><button type="button" className="refresh" onClick={loadAlerts} disabled={loading} aria-label="Refresh weather watches">↻</button></div>
       {loading ? <p className="empty">Checking the field forecast…</p> : result ? <>
         <div className="weather-alert-meta"><b>{result.field.name}</b><span>{result.live ? "Live forecast" : "Fallback forecast"} · {result.source}</span><span>7-day forecast</span></div>
+        {result.live && result.alerts.length > 0 && <p className="weather-notification-note" role="status">Live forecast watches are also listed in the Alert Center until their forecast date passes.</p>}
         <div className="weather-thresholds"><span>Heat ≥ {result.thresholds.heatC}°C</span><span>Frost ≤ {result.thresholds.frostC}°C</span><span>Rain ≥ {result.thresholds.heavyRainMmPerDay} mm/day</span><span>Wind ≥ {result.thresholds.windKmh} km/h</span><span>Dry spell ≥ {result.thresholds.drySpellDays} days</span></div>
         {result.alerts.length ? <div className="weather-alert-list">{result.alerts.map((alert) => <article className="weather-alert-item" key={alert.id}><span>{new Date(`${alert.date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span><div><b>{alert.hazard}</b><p>{alert.detail}</p></div></article>)}</div> : <div className="weather-all-clear">No configured hazard thresholds were crossed in this forecast. Conditions can still change.</div>}
         <small className="weather-alert-limit">{result.limitation}</small>

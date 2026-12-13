@@ -15,5 +15,6 @@
 .weather-alert-item p { margin-top: 6px; color: #7f6b4a; font-size: .75rem; line-height: 1.5; }
 .weather-all-clear { padding: 18px; border-radius: 10px; background: #f0f7ef; color: #55715e; font-size: .83rem; line-height: 1.5; }
 .weather-alert-limit { display: block; margin-top: 16px; color: #778e7e; font-size: .7rem; line-height: 1.5; }
+.weather-notification-note { margin: 10px 0; color: #356d45; font-size: .75rem; }
 .weather-alert-error { max-width: 1180px; margin: 12px auto; padding: 0 28px; color: #a33d32; font-size: .88rem; }
 @media (max-width: 760px) { .weather-alerts { padding: 55px 20px 0; }.weather-alert-list { grid-template-columns: 1fr; }.weather-alert-error { padding: 0 20px; } }

@@ -52,6 +52,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
 - Field-specific crop-stage calendar with action-date rainfall review and farmer-approved dry-window task suggestions for spray checks
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
+- Deduplicated live-forecast weather watches in the in-app Alert Center, with forecast-date expiry and visible prototype-threshold limits
 - Offline app-shell support, per-farmer cached field/task snapshots, and queued task creation that syncs on reconnect; field edits remain online-only and rejected queued tasks are surfaced for review
 - Mandi price search by state, district, market, and commodity from the Government of India AGMARKNET dataset, with source attribution, arrival dates, and stale/unavailable states
 

@@ -28,6 +28,15 @@ export default function Sustainability({ apiUrl, fieldValues }) {
     } catch { setNotice("Could not refresh the alert center."); }
   };
   useEffect(() => { load(); }, [token]);
+  useEffect(() => {
+    const refreshNotifications = async () => {
+      if (!token) return;
+      try { const response = await fetch(`${apiUrl}/api/notifications`, { headers }); if (response.ok) setNotifications(await response.json()); }
+      catch { setNotice("Could not refresh the alert center."); }
+    };
+    window.addEventListener("farm-notifications-changed", refreshNotifications);
+    return () => window.removeEventListener("farm-notifications-changed", refreshNotifications);
+  }, [apiUrl, token]);
 
   const savePreferences = async (event) => {
     event.preventDefault();
