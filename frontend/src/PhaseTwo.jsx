@@ -75,7 +75,7 @@ export default function PhaseTwo({ apiUrl, onWeatherUpdate }) {
   const selectImage = async (event) => {
     const selectionId = ++imageSelectionId.current;
     const file = event.target.files?.[0] || null;
-    setImage(null); setImagePreview(""); setImageDimensions(null); setImageError(""); setScreening(null);
+    setImage(null); setImagePreview(""); setImageDimensions(null); setImageError(""); setImageChecking(false); setScreening(null);
     event.target.value = "";
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setImageError("Choose a JPG, PNG, or WEBP image."); return; }
