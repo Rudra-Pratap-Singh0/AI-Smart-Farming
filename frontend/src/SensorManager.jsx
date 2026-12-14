@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 function freshness(lastSeenAt) {
   if (!lastSeenAt) return { label: "Waiting for first reading", stale: true };
   const age = Date.now() - Date.parse(lastSeenAt);
-  if (!Number.isFinite(age) || age > 15 * 60 * 1000) return { label: "No recent reading", stale: true };
+  if (!Number.isFinite(age) || age < 0 || age > 15 * 60 * 1000) return { label: "No recent reading", stale: true };
   return { label: "Reporting", stale: false };
 }
 
@@ -110,9 +110,9 @@ export default function SensorManager({ apiUrl, onApplyReading }) {
       </article>
       <article className="panel sensor-list"><div className="card-title"><h3>Connected sensors</h3><button type="button" className="refresh" onClick={load} aria-label="Refresh sensor status">↻</button></div>
         {loading ? <p>Loading sensors…</p> : sensors.length ? sensors.map((sensor) => {
-          const status = freshness(sensor.lastSeenAt);
+          const status = freshness(sensor.lastReading?.recordedAt);
           return <div className="sensor-row" key={sensor.id}>
-            <div className="sensor-row-head"><div><b>{sensor.name}</b><small>{fieldName(sensor.fieldId)} · {status.label}</small></div><i className={status.stale ? "stale" : "online"} aria-label={status.label} /></div>
+            <div className="sensor-row-head"><div><b>{sensor.name}</b><small>{fieldName(sensor.fieldId)} · {status.label}</small>{sensor.lastSeenAt && <small>Device last contacted: {new Date(sensor.lastSeenAt).toLocaleString()}</small>}</div><i className={status.stale ? "stale" : "online"} aria-label={status.label} /></div>
             {sensor.lastReading ? <div className="sensor-reading">
               {Object.entries(sensor.lastReading.readings).map(([key, value]) => <span key={key}>{key === "moisture" ? "Moisture" : key === "ph" ? "pH" : key === "temperature" ? "Temperature" : "Humidity"}<b>{value}{key === "moisture" || key === "humidity" ? "%" : key === "temperature" ? "°C" : ""}</b></span>)}
               <small>Reading time: {new Date(sensor.lastReading.recordedAt).toLocaleString()}</small>
