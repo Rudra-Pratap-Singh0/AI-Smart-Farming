@@ -37,7 +37,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Live seven-day weather data from Open-Meteo, with a safe fallback when unavailable
 - Field- and season-based profitability records comparing planned and actual yield, price, cost, break-even, and profit using farmer-entered values
 - Community pest watch that shares district-level aggregated reports only after three distinct farmers report the same crop issue; reports are unverified
-- Input-plan comparison for field-level seed, fertilizer, irrigation water, and entered costs, with transparent relative resource-use calculations
+- Input-plan comparison for field-level seed, fertilizer, irrigation water, and entered costs, with transparent relative resource-use calculations and up to 20 named per-field comparison snapshots saved per signed-in account on the current device
 - Field-season post-harvest plans for harvest quantities, storage capacity, moisture checks, farmer-assessed risk, and transport pickup
 - QR-linked harvest lots with per-field buyer consent, public read-only records, and revocable sharing links
 - Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, revocation, expired-invite renewal, and a farmer-visible activity trail
