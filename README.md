@@ -52,6 +52,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Field-linked soil-test history with NPK/pH trend charts
 - Soil-test CSV template download, row preview/validation, and batch import with duplicate detection
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
+- Optional browser desktop notifications for new unread alerts while the app is open or refreshed, with per-account on-device opt-in and deduplication
 - Field-specific crop-stage calendar with action-date rainfall review and farmer-approved dry-window task suggestions for spray checks
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Deduplicated live-forecast weather watches in the in-app Alert Center, with forecast-date expiry and visible prototype-threshold limits
