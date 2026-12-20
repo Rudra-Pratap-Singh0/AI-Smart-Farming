@@ -4,6 +4,12 @@ import "./market-prices.css";
 
 const states = ["", "Andhra Pradesh", "Bihar", "Gujarat", "Haryana", "Karnataka", "Madhya Pradesh", "Maharashtra", "Punjab", "Rajasthan", "Tamil Nadu", "Telangana", "Uttar Pradesh", "West Bengal"];
 const commodities = ["", "Apple", "Banana", "Cotton", "Maize", "Mustard", "Onion", "Potato", "Rice", "Soyabean", "Tomato", "Wheat"];
+const marketDateValue = (value) => {
+  const text = String(value || "");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return Date.parse(`${text}T00:00:00Z`);
+  const match = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  return match ? Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1])) : 0;
+};
 
 export default function MarketPrices({ apiUrl }) {
   const [state, setState] = useState("Uttar Pradesh");
@@ -41,12 +47,23 @@ export default function MarketPrices({ apiUrl }) {
   const checkWatches = (data) => {
     if (!data.live || data.status !== "current" || !data.prices?.length) return;
     const next = watches.map((watch) => {
-      const row = data.prices.find((item) => ["state", "district", "market", "commodity"].every((key) => !watch[key] || String(item[key] || "").toLowerCase() === watch[key].toLowerCase()));
-      const hit = row && (watch.direction === "above" ? row.modalPrice >= watch.targetPrice : row.modalPrice <= watch.targetPrice);
+      const row = data.prices.find((item) => ["state", "district", "market", "commodity"].every((key) => !watch[key] || String(item[key] || "").toLowerCase() === watch[key].toLowerCase()) && (watch.direction === "above" ? item.modalPrice >= watch.targetPrice : item.modalPrice <= watch.targetPrice));
+      const hit = Boolean(row);
       return hit && watch.lastAlertDate !== row.arrivalDate ? { ...watch, lastAlertDate: row.arrivalDate, lastObservedPrice: row.modalPrice } : watch;
     });
     if (next.some((watch, index) => watch !== watches[index])) saveWatches(next);
   };
+
+  const trend = result?.prices && market.trim() ? Object.values(result.prices
+    .filter((row) => row.market.toLowerCase() === market.trim().toLowerCase() && (!commodity.trim() || row.commodity.toLowerCase() === commodity.trim().toLowerCase()))
+    .reduce((days, row) => {
+      if (!days[row.arrivalDate]) days[row.arrivalDate] = { date: row.arrivalDate, total: 0, count: 0 };
+      days[row.arrivalDate].total += row.modalPrice;
+      days[row.arrivalDate].count += 1;
+      return days;
+    }, {}))
+    .map((day) => ({ ...day, average: day.total / day.count }))
+    .sort((a, b) => marketDateValue(a.date) - marketDateValue(b.date)).slice(-10) : [];
 
   const load = async (event) => {
     event?.preventDefault();
@@ -87,6 +104,7 @@ export default function MarketPrices({ apiUrl }) {
         <div className="market-result-meta"><span className={`market-data-status ${result.status || "unavailable"}`}>{result.status === "current" ? "Current source data" : result.status === "stale" ? "Stale source data" : "Data unavailable"}</span><small>Source: {result.source || "data.gov.in · AGMARKNET"}</small>{result.latestDate && <small>Latest arrival date: {result.latestDate}</small>}{result.fetchedAt && <small>Checked: {new Date(result.fetchedAt).toLocaleString()}</small>}</div>
         <p className="market-source-message">{result.message}</p>
         {result.prices?.length > 0 && <div className="market-price-table-wrap"><table className="market-price-table"><thead><tr><th>Market</th><th>Commodity / variety</th><th>Arrival date</th><th>Min</th><th>Modal</th><th>Max</th></tr></thead><tbody>{result.prices.map((row, index) => <tr key={`${row.market}-${row.commodity}-${row.arrivalDate}-${row.variety}-${index}`}><td>{row.market}<small>{row.district}, {row.state}</small></td><td>{row.commodity}<small>{row.variety || "All varieties"}</small></td><td>{row.arrivalDate}</td><td>₹{row.minPrice.toLocaleString("en-IN")}</td><td><b>₹{row.modalPrice.toLocaleString("en-IN")}</b></td><td>₹{row.maxPrice.toLocaleString("en-IN")}</td></tr>)}</tbody></table></div>}
+        {market.trim() && trend.length > 0 && <section className="market-trend" aria-label="Recent mandi price trend"><h3>Recent reported modal price · {market}</h3><p>Daily mean across matching source rows for {commodity || "all commodities"}. This is a reported history, not a forecast.</p><div className="market-trend-list">{trend.map((day) => <div className="market-trend-row" key={day.date}><time>{day.date}</time><div className="market-trend-track"><i style={{ width: `${Math.max(5, (day.average / Math.max(...trend.map((item) => item.average))) * 100)}%` }} /></div><b>₹{Math.round(day.average).toLocaleString("en-IN")}</b><small>{day.count} report{day.count === 1 ? "" : "s"}</small></div>)}</div></section>}
         <small className="market-caveat">Prices are wholesale market reports in ₹/quintal. Availability and reporting dates vary by mandi; confirm grade, fees, and final terms locally.</small>
       </div>}
     </article>
