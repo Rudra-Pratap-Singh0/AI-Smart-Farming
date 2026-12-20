@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { readOffline, writeOffline } from "./offlineStorage.js";
 import "./market-prices.css";
 
 const states = ["", "Andhra Pradesh", "Bihar", "Gujarat", "Haryana", "Karnataka", "Madhya Pradesh", "Maharashtra", "Punjab", "Rajasthan", "Tamil Nadu", "Telangana", "Uttar Pradesh", "West Bengal"];
@@ -11,6 +12,41 @@ export default function MarketPrices({ apiUrl }) {
   const [market, setMarket] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [token, setToken] = useState(() => localStorage.getItem("farmer-token") || "");
+  const [watches, setWatches] = useState([]);
+  const [direction, setDirection] = useState("above");
+  const [targetPrice, setTargetPrice] = useState("");
+  const [watchMessage, setWatchMessage] = useState("");
+
+  useEffect(() => {
+    const sync = () => setToken(localStorage.getItem("farmer-token") || "");
+    window.addEventListener("farmer-auth-changed", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("farmer-auth-changed", sync); window.removeEventListener("storage", sync); };
+  }, []);
+  useEffect(() => setWatches(readOffline(token, "market-price-watches", [])), [token]);
+
+  const saveWatches = (next) => { setWatches(next); writeOffline(token, "market-price-watches", next); };
+  const addWatch = (event) => {
+    event.preventDefault();
+    const target = Number(targetPrice);
+    if (!token) { setWatchMessage("Sign in to save price alerts on this device."); return; }
+    if (!commodity.trim() || !Number.isFinite(target) || target <= 0) { setWatchMessage("Choose a commodity and enter a target above ₹0."); return; }
+    const watch = { id: crypto.randomUUID(), state: state.trim(), district: district.trim(), market: market.trim(), commodity: commodity.trim(), direction, targetPrice: target, createdAt: new Date().toISOString(), lastAlertDate: "" };
+    saveWatches([watch, ...watches]);
+    setTargetPrice("");
+    setWatchMessage("Price alert saved on this device.");
+  };
+
+  const checkWatches = (data) => {
+    if (!data.live || data.status !== "current" || !data.prices?.length) return;
+    const next = watches.map((watch) => {
+      const row = data.prices.find((item) => ["state", "district", "market", "commodity"].every((key) => !watch[key] || String(item[key] || "").toLowerCase() === watch[key].toLowerCase()));
+      const hit = row && (watch.direction === "above" ? row.modalPrice >= watch.targetPrice : row.modalPrice <= watch.targetPrice);
+      return hit && watch.lastAlertDate !== row.arrivalDate ? { ...watch, lastAlertDate: row.arrivalDate, lastObservedPrice: row.modalPrice } : watch;
+    });
+    if (next.some((watch, index) => watch !== watches[index])) saveWatches(next);
+  };
 
   const load = async (event) => {
     event?.preventDefault();
@@ -21,6 +57,7 @@ export default function MarketPrices({ apiUrl }) {
       const response = await fetch(`${apiUrl}/api/market-prices?${params}`);
       const data = await response.json();
       setResult(data);
+      checkWatches(data);
     } catch {
       setResult({ source: "data.gov.in · AGMARKNET", status: "unavailable", live: false, message: "Could not reach the farm service. Try again when connected." });
     } finally { setLoading(false); }
@@ -38,6 +75,14 @@ export default function MarketPrices({ apiUrl }) {
         <label>Market · optional<input value={market} maxLength={80} onChange={(event) => setMarket(event.target.value)} placeholder="e.g. Lucknow" /></label>
         <button type="submit" disabled={loading}>{loading ? "Checking…" : "Get market prices"}</button>
       </form>
+      <form className="market-watch-form" onSubmit={addWatch}>
+        <label>Alert when modal price<select value={direction} onChange={(event) => setDirection(event.target.value)}><option value="above">reaches or rises above</option><option value="below">falls to or below</option></select></label>
+        <label>Target · ₹/quintal<input type="number" min="1" step="any" value={targetPrice} onChange={(event) => setTargetPrice(event.target.value)} placeholder="e.g. 2500" /></label>
+        <button type="submit">Save price alert</button>
+        <small>{token ? "Alerts are saved to this signed-in account on this device and checked when current source data is fetched." : "Sign in to save price alerts."}</small>
+      </form>
+      {watchMessage && <p className="market-source-message" role="status">{watchMessage}</p>}
+      {watches.length > 0 && <div className="market-watches"><h3>Your price alerts</h3>{watches.map((watch) => <div className={`market-watch${watch.lastAlertDate ? " triggered" : ""}`} key={watch.id}><span><b>{watch.commodity}</b>{watch.market ? ` · ${watch.market}` : ""}{watch.district ? ` · ${watch.district}` : ""}{watch.state ? ` · ${watch.state}` : ""} — {watch.direction === "above" ? "≥" : "≤"} ₹{watch.targetPrice.toLocaleString("en-IN")}/quintal{watch.lastAlertDate && <small>Matched on {watch.lastAlertDate} at ₹{watch.lastObservedPrice.toLocaleString("en-IN")}/quintal</small>}</span><button type="button" className="quiet-button" onClick={() => saveWatches(watches.filter((item) => item.id !== watch.id))}>Remove</button></div>)}</div>}
       {!result ? <p className="empty">Choose a region and commodity to check reported prices.</p> : <div className="market-price-results">
         <div className="market-result-meta"><span className={`market-data-status ${result.status || "unavailable"}`}>{result.status === "current" ? "Current source data" : result.status === "stale" ? "Stale source data" : "Data unavailable"}</span><small>Source: {result.source || "data.gov.in · AGMARKNET"}</small>{result.latestDate && <small>Latest arrival date: {result.latestDate}</small>}{result.fetchedAt && <small>Checked: {new Date(result.fetchedAt).toLocaleString()}</small>}</div>
         <p className="market-source-message">{result.message}</p>
