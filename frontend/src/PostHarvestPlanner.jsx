@@ -92,7 +92,7 @@ export default function PostHarvestPlanner({ apiUrl }) {
       <button type="submit" disabled={saving || !fieldId}>{saving ? "Saving…" : "Save post-harvest plan"}</button>
       {!fields.length && <p className="empty">Create a field in Farm & Field Management to start.</p>}
     </form>
-    {saved && <article className="panel post-harvest-readiness"><div><p className="eyebrow">{field?.name || saved.field.name} · {saved.field.crop} · {saved.season}</p><h3>Handling checklist</h3></div><ul>{readinessItems.map(([label, done]) => <li key={label} className={done ? "complete" : "pending"><i>{done ? "✓" : "·"}</i>{label}</li>)}</ul>{saved.readiness.capacityShortfall && <p className="capacity-warning" role="status">Entered harvest quantity is greater than the storage capacity. Review your storage or transport arrangements.</p>}<small>Farmer-entered plan; the risk rating is not a modeled spoilage prediction. Updated {new Date(saved.updatedAt).toLocaleString()}.</small></article>}
+      {saved && <article className="panel post-harvest-readiness"><div><p className="eyebrow">{field?.name || saved.field.name} · {saved.field.crop} · {saved.season}</p><h3>Handling checklist</h3></div><ul>{readinessItems.map(([label, done]) => <li key={label} className={done ? "complete" : "pending"}><i>{done ? "✓" : "·"}</i>{label}</li>)}</ul>{saved.readiness.capacityShortfall && <p className="capacity-warning" role="status">Entered harvest quantity is greater than the storage capacity. Review your storage or transport arrangements.</p>}<small>Farmer-entered plan; the risk rating is not a modeled spoilage prediction. Updated {new Date(saved.updatedAt).toLocaleString()}.</small></article>}
     {error && <p className="post-harvest-error" role="alert">{error}</p>}
   </section>;
 }
