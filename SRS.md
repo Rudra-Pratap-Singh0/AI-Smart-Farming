@@ -255,7 +255,7 @@ This is a relative schedule: Day 1 begins when the implementation phase is forma
 
 | Day(s) | SRS scope | Work and reviewable deliverable |
 |---|---|---|
-| 1 | FR-30–FR-49 | Confirm the current SRS/status inventory, agree acceptance evidence and owner for external prerequisites (sensor hardware, data.gov.in key, map tile provider, disease/yield datasets, agronomy reviewers, notification/email provider), and capture a clean baseline. |
+| 1 | FR-30–FR-49 | Confirm the current SRS/status inventory, agree acceptance evidence and owner for external prerequisites (sensor hardware, data.gov.in key, map tile provider, disease/yield datasets, agronomy reviewers, notification/email provider), and capture a clean baseline. **Deliverable:** [Day 1 baseline/readiness inventory](docs/day-01-baseline-readiness.md); named human owners still need kickoff assignment. |
 | 2–3 | FR-37 | Review offline field/task flows end to end; close remaining queued-edit, reconnect retry, duplicate submission, and conflict recovery gaps. Deliver a documented pass/fail acceptance matrix and fixes for reproducible defects. |
 | 4 | FR-30 | Verify sensor reading validation, retry idempotency, batch limits, timestamps, and stale-device status; deliver a vendor adapter interface and hardware test checklist. Physical-device support is gated on access to supported hardware. |
 | 5 | FR-31 | Select and document the map provider/licensing and privacy approach; implement the basemap or, if credentials are unavailable, deliver the provider-ready integration and boundary interaction prototype without exposing exact coordinates publicly. |
