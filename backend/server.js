@@ -902,6 +902,32 @@ app.delete("/api/collaborations/:collaborationId", requireAuth, async (req, res)
   res.status(204).end();
 });
 
+app.post("/api/collaborations/:collaborationId/renew", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const invitation = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && item.farmerId === req.user.id);
+  if (!invitation) return res.status(404).json({ error: "Invitation not found" });
+  if (invitation.status !== "pending" || Date.parse(invitation.expiresAt) > Date.now()) return res.status(409).json({ error: "Only an expired pending invitation can be renewed" });
+  const ownedFields = (store.fields || []).filter((field) => field.userId === req.user.id && invitation.fieldIds.includes(field.id));
+  if (!ownedFields.length) return res.status(409).json({ error: "The invitation has no remaining fields owned by your account" });
+  const now = Date.now();
+  const renewed = {
+    ...invitation,
+    inviteCode: randomBytes(32).toString("hex"),
+    fieldIds: ownedFields.map((field) => field.id),
+    fieldRefs: ownedFields.map((field) => ({ ref: randomBytes(12).toString("hex"), fieldId: field.id })),
+    advisorId: null,
+    expiresAt: new Date(now + 14 * 86400000).toISOString(),
+    renewedAt: new Date(now).toISOString()
+  };
+  const audit = collaborationAuditRecord(renewed, req.user.id, "invite_renewed", { fieldIds: renewed.fieldIds, sections: renewed.sections });
+  await updateStore((data) => ({
+    ...data,
+    collaborations: (data.collaborations || []).map((item) => item.id === renewed.id ? renewed : item),
+    collaborationAudit: [audit, ...(data.collaborationAudit || [])].slice(0, 10000)
+  }));
+  res.json({ ...renewed, fieldNames: ownedFields.map((field) => field.name), invitePath: `/advisor-invite/${renewed.inviteCode}` });
+});
+
 const taskTypes = ["Irrigation", "Fertilizer", "Spray", "Sowing", "Harvest"];
 app.get("/api/farm-tasks", requireAuth, async (req, res) => {
   const store = await readStore(); res.json((store.farmTasks || []).filter((task) => task.userId === req.user.id));

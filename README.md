@@ -40,7 +40,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Input-plan comparison for field-level seed, fertilizer, irrigation water, and entered costs, with transparent relative resource-use calculations
 - Field-season post-harvest plans for harvest quantities, storage capacity, moisture checks, farmer-assessed risk, and transport pickup
 - QR-linked harvest lots with per-field buyer consent, public read-only records, and revocable sharing links
-- Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, revocation, and a farmer-visible activity trail
+- Agronomist collaboration with email-bound invitations, selected field/data sharing, advisor notes, farmer follow-up tasks, revocation, expired-invite renewal, and a farmer-visible activity trail
 - Field-season harvest feedback with yield/quality entries and comparison against recorded planned yield and costs
 - Season-wise observed marketable yield history and range by field, clearly separated from yield prediction
 - Authenticated leaf-image intake with JPG/PNG/WEBP preview, 5 MB and supported-browser dimension checks, optional farmer-owned field and symptom context, searchable paged metadata-only submission history with expandable notes, CSV export, and owner-only deletion, plus explicit pending-model status; image bytes are not persisted and no diagnosis is generated
