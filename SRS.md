@@ -249,11 +249,43 @@ Account-linked records are written to a local JSON file under `backend/data/`. T
 
 Requirements FR-30 through FR-49 form the requested advanced-feature roadmap. FR-30, FR-31, FR-32, FR-34, FR-36, FR-39, FR-40, FR-41, FR-42, FR-43, FR-44, FR-45, FR-46, FR-47, FR-48, and FR-49 have initial implementations as described in their status notes; other capabilities are planned and are not claims about the current prototype. Implementation should be phased according to data availability, regional validation, privacy, and external-service readiness.
 
-### 8.1 Delivery order by estimated remaining scope
+### 8.1 Thirty-day implementation plan
+
+This is a relative schedule: Day 1 begins when the implementation phase is formally started. It sequences all advanced requirements FR-30 through FR-49, including verification of existing prototypes. A day target is a reviewable deliverable, not a promise that a data-, hardware-, provider-, or expert-dependent feature can be released without its prerequisite. If a prerequisite is unavailable, finish the integration contract, readiness evidence, and safe fallback, then continue with the next unblocked item. Do not label a blocked model, feed, or verification feature complete.
+
+| Day(s) | SRS scope | Work and reviewable deliverable |
+|---|---|---|
+| 1 | FR-30–FR-49 | Confirm the current SRS/status inventory, agree acceptance evidence and owner for external prerequisites (sensor hardware, data.gov.in key, map tile provider, disease/yield datasets, agronomy reviewers, notification/email provider), and capture a clean baseline. |
+| 2–3 | FR-37 | Review offline field/task flows end to end; close remaining queued-edit, reconnect retry, duplicate submission, and conflict recovery gaps. Deliver a documented pass/fail acceptance matrix and fixes for reproducible defects. |
+| 4 | FR-30 | Verify sensor reading validation, retry idempotency, batch limits, timestamps, and stale-device status; deliver a vendor adapter interface and hardware test checklist. Physical-device support is gated on access to supported hardware. |
+| 5 | FR-31 | Select and document the map provider/licensing and privacy approach; implement the basemap or, if credentials are unavailable, deliver the provider-ready integration and boundary interaction prototype without exposing exact coordinates publicly. |
+| 6 | FR-32 | Review irrigation inputs, units, assumptions, and sensor/forecast fallbacks with an agronomy reviewer; deliver calibrated changes only where evidence is approved, otherwise publish the validation gap and retain prototype labels. |
+| 7–8 | FR-33 | Finalize disease dataset admission, class taxonomy, consent/license checks, annotation protocol, and leakage-safe split. Start training only if a representative expert-labeled dataset passes the FR-33 readiness gate; otherwise deliver the signed-off blocked-readiness report and no diagnosis. |
+| 9 | FR-34 | Add explanation coverage for all active crop, irrigation, and disease-risk outputs; review that displayed factors match actual rules, and record known limits. |
+| 10–11 | FR-35 | Define yield outcome schema, season/field linkage, data quality checks, leakage-safe evaluation, and uncertainty metrics. Train/evaluate a baseline only if verified multi-season data is available; otherwise deliver a data readiness report and keep predictions disabled. |
+| 12 | FR-36 | Review Hindi and Indian-English voice flows for transcript correction, accessible controls, browser failure, and agronomic answer safety; deliver fixes and a regional-language expansion plan with reviewed terminology. |
+| 13–14 | FR-38 | Configure the server-side market API key, verify source status/freshness/error handling and licensing, and review price-alert/history behavior against source records. Without a key/source access, deliver an operational setup guide and keep data unavailable rather than inventing prices. |
+| 15 | FR-39 | Choose and configure a push/email/SMS provider, consent, unsubscribe, and delivery-failure policy; implement a provider-backed channel if credentials exist, otherwise deliver a reviewed integration contract. Keep foreground browser alerts distinct from background delivery. |
+| 16–17 | FR-40 | Extend the calendar’s current rainfall rule with only approved additional field/weather conditions; review accepted/declined decision history, stale forecast behavior, and task duplication. Record agronomy review and keep recommendations reviewable. |
+| 18 | FR-41 | Validate hazard definitions and thresholds against official/local warning guidance; integrate an official feed only where access is available, and verify that fallback forecasts cannot create official-warning claims. |
+| 19–20 | FR-42 | Specify soil report units, date/field association, extraction confidence, and correction flow; implement reviewed PDF/image extraction only with representative documents, otherwise deliver the lab-integration format and clearly retain manual/CSV entry. |
+| 21 | FR-43 | Verify the AGMARKNET reference path into planned profitability price, source-date display, stale-data behavior, units, and planned-versus-actual separation; close identified correctness/accessibility defects. |
+| 22 | FR-44 | Add report ownership/retraction and a moderation workflow; deliver a regional map presentation using only aggregated areas that meet the minimum distinct-farmer threshold, with explicit unverified labels. |
+| 23 | FR-45 | Validate saved input-plan persistence and snapshot limits; have an agronomy reviewer define feasibility/impact inputs and safe warnings. Implement only evidence-backed checks; keep unsupported impact claims out of the comparison. |
+| 24–25 | FR-46 | Review harvest-window inputs and local crop-duration evidence; add a range estimate only for crops with approved duration data, and review spoilage-risk guidance against capacity/moisture/transport records. Otherwise deliver the data schema and documented readiness gaps. |
+| 26 | FR-47 | Review QR/public-link privacy, revocation, and provenance claims; select a verification source and record chain-of-custody fields. Implement provenance verification only when source evidence can be checked independently. |
+| 27 | FR-48 | Select verified-email and invitation delivery approach; implement verified identity/onboarding only with a configured provider. Recheck field scope, invite expiry/renewal, revoke access, and audit events. |
+| 28 | FR-49 | Define a governed harvest-feedback evaluation protocol, cohort/season checks, data quality, and approval roles. Keep feedback excluded from model updates until the documented evaluation and approval gates pass. |
+| 29 | FR-30–FR-49 | Run the agreed regression, authorization/privacy, accessibility, responsive UI, and dependency/service failure review across completed changes; fix release-blocking defects and update feature statuses from evidence. |
+| 30 | FR-30–FR-49 | Perform final acceptance against the SRS, record shipped/partial/blocked items and outstanding provider/data prerequisites, update operator setup instructions, and publish the approved release or a go/no-go report. |
+
+**Completion rule:** “Complete” means the acceptance evidence for that row exists and its external prerequisites are satisfied. Provider setup, dataset readiness, expert validation, and hardware availability are tracked separately; a prototype or integration scaffold does not satisfy a production requirement by itself.
+
+### 8.2 Delivery order by estimated remaining scope
 
 The initial sequence below prioritizes larger cross-cutting work before smaller follow-ups. This is an engineering-size estimate, not a ranking of farmer impact. Dataset, hardware, provider, or policy prerequisites may delay a feature; blocked work should move to the next unblocked item without representing the blocked capability as complete.
 
-1. **FR-37** — Complete conflict-safe offline field/task workflows (currently in progress).
+1. **FR-37** — Complete remaining conflict-safe offline field/task workflow gaps and acceptance review.
 2. **FR-33** — Crop disease image analysis (requires a representative labeled dataset and evaluation criteria).
 3. **FR-35** — Yield prediction (requires verified multi-season outcomes).
 4. **FR-30** — Sensor hardware adapters and physical-device validation.
