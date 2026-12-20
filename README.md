@@ -54,6 +54,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - In-app task reminders for due-tomorrow, due-today, and overdue tasks, with account-level category and timing preferences
 - Optional browser desktop notifications for new unread alerts while the app is open or refreshed, with per-account on-device opt-in and deduplication
 - Field-specific crop-stage calendar with action-date rainfall review and farmer-approved dry-window task suggestions for spray checks
+- Crop calendar weather-change review history, recording accepted suggested dates or keeping the original schedule with rationale and forecast source
 - GPS-field forecast watches for heat, frost, heavy rain, strong wind, and dry spells
 - Deduplicated live-forecast weather watches in the in-app Alert Center, with forecast-date expiry and visible prototype-threshold limits
 - Farm Copilot voice input in Hindi or Indian English with transcript correction and optional spoken Hindi/English replies where supported by the browser
