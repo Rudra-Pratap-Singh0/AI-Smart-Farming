@@ -35,7 +35,7 @@ Open `http://localhost:5173`. The API runs on `http://localhost:5000`.
 - Farmer account registration and login with hashed passwords and JWT sessions
 - Persistent local data store for farmer accounts and image-screening requests
 - Live seven-day weather data from Open-Meteo, with a safe fallback when unavailable
-- Field- and season-based profitability records comparing planned and actual yield, price, cost, break-even, and profit using farmer-entered values
+- Field- and season-based profitability records comparing planned and actual yield, price, cost, break-even, and profit using farmer-entered values, with an optional recent AGMARKNET modal-price reference to manually fill planned selling price
 - Community pest watch that shares district-level aggregated reports only after three distinct farmers report the same crop issue; reports are unverified
 - Input-plan comparison for field-level seed, fertilizer, irrigation water, and entered costs, with transparent relative resource-use calculations and up to 20 named per-field comparison snapshots saved per signed-in account on the current device
 - Field-season post-harvest plans for harvest quantities, storage capacity, moisture checks, farmer-assessed risk, and transport pickup
