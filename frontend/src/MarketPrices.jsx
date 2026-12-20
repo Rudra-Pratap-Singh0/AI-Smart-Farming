@@ -20,6 +20,11 @@ export default function MarketPrices({ apiUrl }) {
   const [loading, setLoading] = useState(false);
   const [token, setToken] = useState(() => localStorage.getItem("farmer-token") || "");
   const [watches, setWatches] = useState([]);
+  const [offers, setOffers] = useState([]);
+  const [offerBuyer, setOfferBuyer] = useState("");
+  const [offerPrice, setOfferPrice] = useState("");
+  const [offerQuantity, setOfferQuantity] = useState("");
+  const [offerMessage, setOfferMessage] = useState("");
   const [direction, setDirection] = useState("above");
   const [targetPrice, setTargetPrice] = useState("");
   const [watchMessage, setWatchMessage] = useState("");
@@ -30,9 +35,13 @@ export default function MarketPrices({ apiUrl }) {
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener("farmer-auth-changed", sync); window.removeEventListener("storage", sync); };
   }, []);
-  useEffect(() => setWatches(readOffline(token, "market-price-watches", [])), [token]);
+  useEffect(() => {
+    setWatches(readOffline(token, "market-price-watches", []));
+    setOffers(readOffline(token, "market-price-offers", []));
+  }, [token]);
 
   const saveWatches = (next) => { setWatches(next); writeOffline(token, "market-price-watches", next); };
+  const saveOffers = (next) => { setOffers(next); writeOffline(token, "market-price-offers", next); };
   const addWatch = (event) => {
     event.preventDefault();
     const target = Number(targetPrice);
@@ -42,6 +51,18 @@ export default function MarketPrices({ apiUrl }) {
     saveWatches([watch, ...watches]);
     setTargetPrice("");
     setWatchMessage("Price alert saved on this device.");
+  };
+
+  const addOffer = (event) => {
+    event.preventDefault();
+    const price = Number(offerPrice);
+    const quantity = Number(offerQuantity);
+    if (!token) { setOfferMessage("Sign in to save buyer offers on this device."); return; }
+    if (!commodity.trim() || !Number.isFinite(price) || price <= 0 || !Number.isFinite(quantity) || quantity <= 0) { setOfferMessage("Enter a buyer price and quantity above zero."); return; }
+    const offer = { id: crypto.randomUUID(), buyer: offerBuyer.trim(), price, quantity, commodity: commodity.trim(), state: state.trim(), district: district.trim(), market: market.trim(), status: "New", createdAt: new Date().toISOString() };
+    saveOffers([offer, ...offers]);
+    setOfferBuyer(""); setOfferPrice(""); setOfferQuantity("");
+    setOfferMessage("Offer saved privately on this device. Buyer and terms are unverified.");
   };
 
   const checkWatches = (data) => {
@@ -100,6 +121,20 @@ export default function MarketPrices({ apiUrl }) {
       </form>
       {watchMessage && <p className="market-source-message" role="status">{watchMessage}</p>}
       {watches.length > 0 && <div className="market-watches"><h3>Your price alerts</h3>{watches.map((watch) => <div className={`market-watch${watch.lastAlertDate ? " triggered" : ""}`} key={watch.id}><span><b>{watch.commodity}</b>{watch.market ? ` · ${watch.market}` : ""}{watch.district ? ` · ${watch.district}` : ""}{watch.state ? ` · ${watch.state}` : ""} — {watch.direction === "above" ? "≥" : "≤"} ₹{watch.targetPrice.toLocaleString("en-IN")}/quintal{watch.lastAlertDate && <small>Matched on {watch.lastAlertDate} at ₹{watch.lastObservedPrice.toLocaleString("en-IN")}/quintal</small>}</span><button type="button" className="quiet-button" onClick={() => saveWatches(watches.filter((item) => item.id !== watch.id))}>Remove</button></div>)}</div>}
+      <section className="market-offers"><div><h3>Private buyer offer notes</h3><p>Record and compare a quote you received. This does not verify the buyer or offer.</p></div>
+        <form className="market-offer-form" onSubmit={addOffer}>
+          <label>Buyer · optional<input value={offerBuyer} maxLength={100} onChange={(event) => setOfferBuyer(event.target.value)} placeholder="Buyer or trader name" /></label>
+          <label>Offer · ₹/quintal<input type="number" min="1" step="any" value={offerPrice} onChange={(event) => setOfferPrice(event.target.value)} placeholder="e.g. 2400" /></label>
+          <label>Quantity · quintals<input type="number" min="0.1" step="any" value={offerQuantity} onChange={(event) => setOfferQuantity(event.target.value)} placeholder="e.g. 20" /></label>
+          <button type="submit">Save private offer</button>
+          <small>{token ? "Stored on this device for your signed-in account. Confirm buyer identity, grade, deductions, payment and pickup terms directly." : "Sign in to save offer notes."}</small>
+        </form>
+        {offerMessage && <p className="market-source-message" role="status">{offerMessage}</p>}
+        {offers.length > 0 && <div className="market-offer-list">{offers.map((offer) => {
+          const reference = result?.prices?.find((row) => row.commodity.toLowerCase() === offer.commodity.toLowerCase() && (!offer.market || row.market.toLowerCase() === offer.market.toLowerCase()));
+          return <article className="market-offer" key={offer.id}><div><b>{offer.commodity}</b>{offer.market ? ` · ${offer.market}` : offer.district ? ` · ${offer.district}` : ""}<small>{offer.buyer || "Buyer not named"} · {offer.quantity} quintals · Entered {new Date(offer.createdAt).toLocaleDateString()}</small><p>Offer: ₹{offer.price.toLocaleString("en-IN")}/quintal</p>{reference && <small className="offer-reference">Source reference ({result.status} · {reference.arrivalDate}): modal ₹{reference.modalPrice.toLocaleString("en-IN")}/quintal, range ₹{reference.minPrice.toLocaleString("en-IN")}–₹{reference.maxPrice.toLocaleString("en-IN")}.</small>}</div><label>Status<select value={offer.status} onChange={(event) => saveOffers(offers.map((item) => item.id === offer.id ? { ...item, status: event.target.value } : item))}><option>New</option><option>Contacted</option><option>Accepted</option><option>Declined</option></select></label><button type="button" className="quiet-button" onClick={() => saveOffers(offers.filter((item) => item.id !== offer.id))}>Remove</button></article>;
+        })}</div>}
+      </section>
       {!result ? <p className="empty">Choose a region and commodity to check reported prices.</p> : <div className="market-price-results">
         <div className="market-result-meta"><span className={`market-data-status ${result.status || "unavailable"}`}>{result.status === "current" ? "Current source data" : result.status === "stale" ? "Stale source data" : "Data unavailable"}</span><small>Source: {result.source || "data.gov.in · AGMARKNET"}</small>{result.latestDate && <small>Latest arrival date: {result.latestDate}</small>}{result.fetchedAt && <small>Checked: {new Date(result.fetchedAt).toLocaleString()}</small>}</div>
         <p className="market-source-message">{result.message}</p>
