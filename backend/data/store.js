@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const file = path.join(directory, "farm-data.json");
-const defaultData = { users: [], uploads: [], inventory: [], expenses: [], notifications: [], notificationPreferences: [], fields: [], farmTasks: [], sensors: [], sensorReadings: [], soilTests: [], profitabilityPlans: [], outbreakReports: [], postHarvestPlans: [], traceabilityLots: [], collaborations: [], collaborationNotes: [], harvestFeedback: [] };
+const defaultData = { users: [], uploads: [], inventory: [], expenses: [], notifications: [], notificationPreferences: [], fields: [], farmTasks: [], sensors: [], sensorReadings: [], soilTests: [], profitabilityPlans: [], outbreakReports: [], postHarvestPlans: [], traceabilityLots: [], collaborations: [], collaborationNotes: [], collaborationAudit: [], harvestFeedback: [] };
 
 export async function readStore() {
   await mkdir(directory, { recursive: true });

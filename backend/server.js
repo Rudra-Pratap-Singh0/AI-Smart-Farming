@@ -754,6 +754,7 @@ app.get("/api/fields/:fieldId/weather-alerts", requireAuth, async (req, res) => 
 });
 
 const collaborationSections = ["fieldProfile", "soilTests", "sensorReadings", "postHarvestPlans", "profitabilityPlans", "tasks"];
+const collaborationAuditRecord = (collaboration, actorId, action, details = {}) => ({ id: crypto.randomUUID(), collaborationId: collaboration.id, actorId, action, details, createdAt: new Date().toISOString() });
 
 app.post("/api/collaborations", requireAuth, async (req, res) => {
   if (req.user.role !== "farmer") return res.status(403).json({ error: "Only a farmer can invite a field advisor" });
@@ -772,7 +773,8 @@ app.post("/api/collaborations", requireAuth, async (req, res) => {
   if (existing) return res.status(409).json({ error: "An active or pending invite already exists for this advisor email" });
   const fieldRefs = ownedFields.map((field) => ({ ref: randomBytes(12).toString("hex"), fieldId: field.id }));
   const invitation = { id: crypto.randomUUID(), inviteCode: randomBytes(32).toString("hex"), farmerId: req.user.id, invitedEmail: email, fieldIds, fieldRefs, sections, status: "pending", expiresAt: new Date(now + 14 * 86400000).toISOString(), createdAt: new Date().toISOString(), advisorId: null };
-  await updateStore((data) => ({ ...data, collaborations: [invitation, ...(data.collaborations || [])] }));
+  const audit = collaborationAuditRecord(invitation, req.user.id, "invite_created", { fieldIds, sections });
+  await updateStore((data) => ({ ...data, collaborations: [invitation, ...(data.collaborations || [])], collaborationAudit: [audit, ...(data.collaborationAudit || [])].slice(0, 10000) }));
   res.status(201).json({ ...invitation, fieldNames: ownedFields.map((field) => field.name), invitePath: `/advisor-invite/${invitation.inviteCode}` });
 });
 
@@ -782,6 +784,23 @@ app.get("/api/collaborations", requireAuth, async (req, res) => {
   const users = store.users || [];
   const records = (store.collaborations || []).filter((item) => item.farmerId === req.user.id).map((item) => ({ ...item, status: item.status === "pending" && Date.parse(item.expiresAt) <= Date.now() ? "expired" : item.status, advisorName: users.find((user) => user.id === item.advisorId)?.name || null, fieldNames: fields.filter((field) => item.fieldIds.includes(field.id)).map((field) => field.name), followUps: (store.farmTasks || []).filter((task) => task.collaborationId === item.id) }));
   res.json(records);
+});
+
+app.get("/api/collaborations/:collaborationId/audit", requireAuth, async (req, res) => {
+  const store = await readStore();
+  const collaboration = (store.collaborations || []).find((item) => item.id === req.params.collaborationId && (item.farmerId === req.user.id || (item.advisorId === req.user.id && item.status === "accepted")));
+  if (!collaboration) return res.status(404).json({ error: "Collaboration not found" });
+  const users = store.users || [];
+  const fields = store.fields || [];
+  const entries = (store.collaborationAudit || []).filter((item) => item.collaborationId === collaboration.id).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map((item) => ({
+    id: item.id,
+    action: item.action,
+    actorName: users.find((user) => user.id === item.actorId)?.name || (item.actorId === collaboration.farmerId ? "Farmer" : "Advisor"),
+    fieldNames: (item.details?.fieldIds || []).map((fieldId) => fields.find((field) => field.id === fieldId)?.name || "Removed field"),
+    sections: item.details?.sections || [],
+    createdAt: item.createdAt
+  }));
+  res.json(entries);
 });
 
 app.get("/api/advisor/collaborations", requireAuth, async (req, res) => {
@@ -798,7 +817,8 @@ app.post("/api/collaborations/invites/:inviteCode/accept", requireAuth, async (r
   if (!user || user.email.toLowerCase() !== invite.invitedEmail || user.id === invite.farmerId) return res.status(403).json({ error: "Sign in with the invited email address to accept this invite" });
   const acceptedAt = new Date().toISOString();
   const updated = { ...invite, status: "accepted", advisorId: user.id, acceptedAt };
-  await updateStore((data) => ({ ...data, collaborations: (data.collaborations || []).map((item) => item.id === invite.id ? updated : item) }));
+  const audit = collaborationAuditRecord(updated, user.id, "invite_accepted");
+  await updateStore((data) => ({ ...data, collaborations: (data.collaborations || []).map((item) => item.id === invite.id ? updated : item), collaborationAudit: [audit, ...(data.collaborationAudit || [])].slice(0, 10000) }));
   res.json({ id: updated.id, status: updated.status, sections: updated.sections });
 });
 
@@ -846,7 +866,8 @@ app.post("/api/collaborations/:collaborationId/notes", requireAuth, async (req, 
   if (text.length < 3 || text.length > 1500) return res.status(400).json({ error: "Advisor note must contain 3 to 1500 characters" });
   if (fieldRef && !fieldId) return res.status(403).json({ error: "That field is outside the shared access scope" });
   const note = { id: crypto.randomUUID(), collaborationId: collaboration.id, advisorId: req.user.id, fieldId, text, createdAt: new Date().toISOString() };
-  await updateStore((data) => ({ ...data, collaborationNotes: [note, ...(data.collaborationNotes || [])] }));
+  const audit = collaborationAuditRecord(collaboration, req.user.id, "note_shared", { fieldIds: fieldId ? [fieldId] : [] });
+  await updateStore((data) => ({ ...data, collaborationNotes: [note, ...(data.collaborationNotes || [])], collaborationAudit: [audit, ...(data.collaborationAudit || [])].slice(0, 10000) }));
   res.status(201).json({ ...note, fieldRef, fieldId: undefined });
 });
 
@@ -865,16 +886,18 @@ app.post("/api/collaborations/:collaborationId/tasks", requireAuth, async (req, 
   if (!["Irrigation", "Fertilizer", "Spray", "Sowing", "Harvest"].includes(type)) return res.status(400).json({ error: "Choose a valid follow-up type" });
   if (due && !validDateOnly(due, true)) return res.status(400).json({ error: "Enter a valid follow-up due date" });
   const task = { id: crypto.randomUUID(), userId: collaboration.farmerId, createdBy: req.user.id, collaborationId: collaboration.id, fieldId: field.id, field: field.name, title, type, due, done: false, createdAt: new Date().toISOString() };
-  await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])] }));
+  const audit = collaborationAuditRecord(collaboration, req.user.id, "follow_up_created", { fieldIds: [field.id] });
+  await updateStore((data) => ({ ...data, farmTasks: [task, ...(data.farmTasks || [])], collaborationAudit: [audit, ...(data.collaborationAudit || [])].slice(0, 10000) }));
   res.status(201).json(task);
 });
 
 app.delete("/api/collaborations/:collaborationId", requireAuth, async (req, res) => {
   let revoked = false;
+  let audit;
   await updateStore((data) => ({ ...data, collaborations: (data.collaborations || []).map((item) => {
     if (item.id !== req.params.collaborationId || item.farmerId !== req.user.id || item.status === "revoked") return item;
-    revoked = true; return { ...item, status: "revoked", revokedAt: new Date().toISOString() };
-  }) }));
+    revoked = true; const updated = { ...item, status: "revoked", revokedAt: new Date().toISOString() }; audit = collaborationAuditRecord(updated, req.user.id, "access_revoked"); return updated;
+  }), collaborationAudit: audit ? [audit, ...(data.collaborationAudit || [])].slice(0, 10000) : data.collaborationAudit || [] }));
   if (!revoked) return res.status(404).json({ error: "Active collaboration not found" });
   res.status(204).end();
 });
